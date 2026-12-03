@@ -111,6 +111,13 @@ export class Movable {
     }
   }
 
+  /** Solta a janela nesta caixa e guarda na hora (ex.: janela nova aberta deslocada da anterior). */
+  place(b: Box): void {
+    if (!this.allowed()) return;
+    this.float(b, true);
+    save(this.opts.key, this.box);
+  }
+
   /** Volta ao lugar padrão (e esquece a posição guardada). */
   dock(): void {
     if (!this.box) return;

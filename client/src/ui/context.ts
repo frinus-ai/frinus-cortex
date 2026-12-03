@@ -16,9 +16,14 @@ export type PanelName = 'sidebar' | 'feed';
  * de leitura (com "Assumir daqui" para passar a ser interativo). Montado em ui/index.ts.
  */
 export interface TerminalRouter {
-  /** Agente com o terminal aberto (qualquer um dos dois), ou null. */
+  /** Agente da janela de terminal da frente (interativo ou ao vivo), ou null. */
   readonly openAgentId: string | null;
+  /** Há uma janela de terminal aberta com este agente (podem ser várias abertas ao mesmo tempo). */
+  isOpenFor(agentId: string): boolean;
+  /** Abre o terminal do agente: a janela dele, se já existe; senão uma nova (as outras continuam abertas). */
   open(agentId: string, opener?: HTMLElement | null): void;
+  /** Troca a janela da frente para este agente (clique no nome dele); sem janela aberta, não faz nada. */
+  switchTo(agentId: string): void;
   toggle(agentId: string, opener?: HTMLElement | null): void;
   /** O terminal deste agente seria o interativo. */
   interactive(agentId: string): boolean;

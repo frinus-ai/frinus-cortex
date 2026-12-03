@@ -57,11 +57,14 @@ export interface CreateWorldOptions {
  * (o Claude Code achava que a tecla foi solta e não gravava). Maximizado (cobre a cena): 2 quadros/s; digitando
  * nele: ~15 quadros/s.
  */
-export function sceneFrameGapMs(doc: Pick<Document, 'querySelector' | 'activeElement'>): number {
-  const term = doc.querySelector<HTMLElement>('.ui-term:not([hidden])');
-  if (!term) return 0;
-  if (term.classList.contains('is-max')) return 500;
-  return doc.activeElement && term.contains(doc.activeElement) ? 66 : 0;
+export function sceneFrameGapMs(doc: Pick<Document, 'querySelectorAll' | 'activeElement'>): number {
+  // Pode haver várias janelas de terminal abertas: basta uma maximizada (ou com o foco) para valer.
+  let gap = 0;
+  for (const term of doc.querySelectorAll<HTMLElement>('.ui-term:not([hidden])')) {
+    if (term.classList.contains('is-max')) return 500;
+    if (doc.activeElement && term.contains(doc.activeElement)) gap = 66;
+  }
+  return gap;
 }
 
 export function createWorld(canvas: HTMLCanvasElement, store: OfficeStore, o: CreateWorldOptions = {}): WorldApi & { debug: WorldDebug; visit: VisitWorld } {

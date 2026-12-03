@@ -13,6 +13,12 @@ import { h, iconButton, setHidden, setText } from './dom';
 import { ICONS } from './icons';
 
 const FOLDER_KEY = 'frinus.newchat.folder';
+/** Última pasta usada com cada conta (sufixo = id da conta). */
+const ACCOUNT_FOLDER_KEY = 'frinus.newchat.folder.';
+/** Pasta fixada como padrão de cada conta (sufixo = id da conta). */
+const PINNED_KEY = 'frinus.newchat.pinned.';
+/** Quantas pastas recentes da conta aparecem como atalho. */
+const SHORTCUTS = 3;
 const ACCOUNT_KEY = 'frinus.newchat.account';
 const MODE_KEY = 'frinus.newchat.mode';
 /** Modos de permissão (os mesmos de server/pty/manager.ts PERMISSION_MODES). Bypass é o padrão, como nos aliases e no instalador. */
@@ -36,6 +42,39 @@ function folderIcon(): HTMLElement {
   const el = h('span', { class: 'ui-newchat__folder-icon', attrs: { 'aria-hidden': 'true' } });
   el.innerHTML = FOLDER_ICON;
   return el;
+}
+
+/** Pasta sugerida pelo servidor (GET /api/spawn/folders?account=): as mais recentes primeiro. */
+interface FolderOption {
+  path: string;
+  name: string;
+  sessions: number;
+}
+
+/**
+ * Atalhos de pasta da conta: a fixada primeiro, depois as mais usadas recentemente (sem repetir), até `limit`.
+ * Também decide a pasta inicial: a fixada; senão a última usada com a conta; senão a mais recente dela no histórico.
+ */
+export function accountFolders(
+  server: readonly FolderOption[],
+  pinned: string,
+  lastUsed: string,
+  limit = SHORTCUTS,
+): { initial: string; shortcuts: Array<{ path: string; name: string; pinned: boolean }> } {
+  const norm = (p: string) => p.trim().replace(/[\\/]+$/, '');
+  const pin = norm(pinned);
+  const seen = new Set<string>();
+  const shortcuts: Array<{ path: string; name: string; pinned: boolean }> = [];
+  const push = (path: string, name?: string) => {
+    const p = norm(path);
+    if (!p || seen.has(p) || shortcuts.length >= limit) return;
+    seen.add(p);
+    shortcuts.push({ path: p, name: name || p.split(/[\\/]/).pop() || p, pinned: p === pin });
+  };
+  if (pin) push(pin);
+  if (lastUsed) push(lastUsed, server.find((f) => norm(f.path) === norm(lastUsed))?.name);
+  for (const f of server) push(f.path, f.name);
+  return { initial: pin || norm(lastUsed) || norm(server[0]?.path ?? ''), shortcuts };
 }
 
 function readPref(key: string): string {
@@ -68,6 +107,15 @@ export class NewChatPanel implements UiComponent {
   private readonly folderInput: HTMLInputElement;
   private readonly folderPick: HTMLButtonElement;
   private readonly modeSelect: HTMLSelectElement;
+  /** Atalhos das pastas da conta escolhida (a fixada e as mais usadas). */
+  private readonly shortcutList: HTMLElement;
+  /** Pastas do histórico por conta (pedidas uma vez por abertura). */
+  private folderCache = new Map<string, FolderOption[]>();
+  private folderLoad: Promise<void> | null = null;
+  /** Conta cuja pasta já foi posta no campo (trocar de conta troca a pasta). */
+  private folderFor = '';
+  /** O usuário mexeu na pasta depois de escolher a conta (não sobrescrever com o que chegar do servidor). */
+  private folderTouched = false;
   private picking = false;
   private readonly startBtn: HTMLButtonElement;
   private readonly startMsg: HTMLElement;
@@ -91,6 +139,11 @@ export class NewChatPanel implements UiComponent {
       type: 'text',
       attrs: { placeholder: '~/Frinus', 'aria-label': tr('Pasta do projeto'), spellcheck: 'false', autocapitalize: 'off' },
     }) as HTMLInputElement;
+    this.folderInput.addEventListener('input', () => {
+      this.folderTouched = true;
+      this.renderShortcuts();
+    });
+    this.shortcutList = h('div', { class: 'ui-newchat__shortcuts', hidden: true, attrs: { role: 'group', 'aria-label': tr('Pastas mais usadas com esta conta') } });
     this.folderPick = h(
       'button',
       { class: 'ui-btn ui-newchat__folder-pick', type: 'button', attrs: { title: tr('Abrir o seletor de pastas do sistema') }, on: { click: () => void this.pickFolder() } },
@@ -116,12 +169,16 @@ export class NewChatPanel implements UiComponent {
         { class: 'ui-newchat__field' },
         h('span', { class: 'ui-newchat__label', text: tr('Pasta') }),
         h('div', { class: 'ui-newchat__folder' }, this.folderInput, this.folderPick),
+        this.shortcutList,
       ),
       h('label', { class: 'ui-newchat__field' }, h('span', { class: 'ui-newchat__label', text: tr('Modo') }), this.modeSelect),
       h('div', { class: 'ui-newchat__actions' }, this.startBtn),
       this.startMsg,
       this.disabledMsg,
     );
+
+    // Enter começa a conversa (na conta, na pasta, num atalho de pasta ou no modo), como clicar em "Começar conversa".
+    startPane.addEventListener('keydown', (e) => this.onEnter(e));
 
     // --- Adicionar conta (recolhido por padrão) ---
     this.aliasInput = h('input', {
@@ -183,10 +240,111 @@ export class NewChatPanel implements UiComponent {
 
   open(opener?: HTMLElement | null): void {
     this.opener = opener ?? null;
-    if (!this.el.open) this.el.showModal();
+    const wasOpen = this.el.open;
+    if (!wasOpen) {
+      this.el.showModal();
+      // Cada abertura relê o histórico (as pastas usadas mudam) e põe a pasta da conta de novo.
+      this.folderCache.clear();
+      this.folderFor = '';
+    }
     this.populate(true);
     this.render();
-    requestAnimationFrame(() => (frinusAccounts(this.ctx.store.snapshot).length ? this.startBtn : this.aliasInput).focus());
+    // Foco na conta escolhida: setas trocam a conta e Enter já começa (na pasta padrão dela).
+    requestAnimationFrame(() => {
+      const card = this.accountList.querySelector<HTMLElement>('[aria-checked="true"]');
+      (frinusAccounts(this.ctx.store.snapshot).length ? (card ?? this.startBtn) : this.aliasInput).focus();
+    });
+  }
+
+  /** Enter (sem Shift/Ctrl/Alt) começa a conversa; o botão "Escolher…" e as estrelas seguem com a ação deles. */
+  private onEnter(e: KeyboardEvent): void {
+    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+    const t = e.target as HTMLElement;
+    if (t === this.folderPick || t === this.startBtn || t.closest('.ui-newchat__pin')) return;
+    e.preventDefault();
+    const card = t.closest<HTMLElement>('.ui-newchat__account');
+    if (card?.dataset.id && card.dataset.id !== this.accountValue) this.selectAccount(card.dataset.id, false);
+    const chip = t.closest<HTMLElement>('.ui-newchat__shortcut');
+    if (chip?.dataset.path) this.useFolder(chip.dataset.path);
+    void this.start();
+  }
+
+  /** Põe a pasta da conta no campo (ao abrir e ao trocar de conta) e pede ao servidor as pastas dela. */
+  private syncFolder(): void {
+    const account = this.accountValue;
+    if (!account || account === this.folderFor) return;
+    this.folderFor = account;
+    this.folderTouched = false;
+    const apply = () => {
+      if (this.folderFor !== account || this.folderTouched) return this.renderShortcuts();
+      const { initial } = accountFolders(this.folderCache.get(account) ?? [], readPref(PINNED_KEY + account), readPref(ACCOUNT_FOLDER_KEY + account));
+      if (initial) this.folderInput.value = initial;
+      else if (!this.folderInput.value) {
+        const home = this.ctx.store.snapshot?.meta.home;
+        this.folderInput.value = readPref(FOLDER_KEY) || (home ? `${home.replace(/\/+$/, '')}/Frinus` : '');
+      }
+      this.renderShortcuts();
+    };
+    apply();
+    if (this.folderCache.has(account)) return;
+    const load = fetch(`/api/spawn/folders?account=${encodeURIComponent(account)}`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ folders?: FolderOption[] }>) : { folders: [] }))
+      .then((b) => this.folderCache.set(account, b.folders ?? []))
+      .catch(() => this.folderCache.set(account, []))
+      .then(apply);
+    this.folderLoad = load.finally(() => {
+      if (this.folderLoad === load) this.folderLoad = null;
+    });
+  }
+
+  private useFolder(path: string): void {
+    this.folderInput.value = path;
+    this.folderTouched = true;
+    this.renderShortcuts();
+  }
+
+  /** Atalhos: a pasta fixada (estrela cheia) e as mais usadas com a conta; a estrela fixa/solta a padrão. */
+  private renderShortcuts(): void {
+    const account = this.accountValue;
+    const { shortcuts } = accountFolders(this.folderCache.get(account) ?? [], readPref(PINNED_KEY + account), readPref(ACCOUNT_FOLDER_KEY + account));
+    const current = this.folderInput.value.trim().replace(/[\\/]+$/, '');
+    this.shortcutList.textContent = '';
+    for (const f of shortcuts) {
+      const on = f.path === current;
+      const chip = h(
+        'button',
+        {
+          class: `ui-newchat__shortcut${on ? ' is-selected' : ''}`,
+          type: 'button',
+          attrs: { title: f.path, 'aria-pressed': String(on), 'data-path': f.path },
+          on: { click: () => this.useFolder(f.path) },
+        },
+        folderIcon(),
+        h('span', { class: 'ui-newchat__shortcut-name', text: f.name }),
+      );
+      const pin = h('button', {
+        class: `ui-newchat__pin${f.pinned ? ' is-on' : ''}`,
+        type: 'button',
+        text: f.pinned ? '★' : '☆',
+        attrs: {
+          title: f.pinned ? tr('Pasta padrão desta conta (clique para deixar de ser)') : tr('Fixar como pasta padrão desta conta'),
+          'aria-label': f.pinned ? tr('Deixar de ser a pasta padrão: {0}', [f.name]) : tr('Fixar como pasta padrão: {0}', [f.name]),
+          'aria-pressed': String(f.pinned),
+        },
+        on: { click: () => this.togglePin(f.path, f.pinned) },
+      });
+      this.shortcutList.append(h('span', { class: 'ui-newchat__shortcut-wrap' }, chip, pin));
+    }
+    setHidden(this.shortcutList, shortcuts.length === 0);
+  }
+
+  private togglePin(path: string, pinned: boolean): void {
+    const account = this.accountValue;
+    if (!account) return;
+    writePref(PINNED_KEY + account, pinned ? '' : path);
+    if (!pinned) this.useFolder(path);
+    this.renderShortcuts();
+    this.ctx.announce(pinned ? tr('Pasta padrão desta conta removida.') : tr('Pasta padrão desta conta fixada.'));
   }
 
   private toggleAdd(body: HTMLElement): void {
@@ -236,10 +394,7 @@ export class NewChatPanel implements UiComponent {
       const mode = readPref(MODE_KEY);
       this.modeSelect.value = MODES.some((m) => m.id === mode) ? mode : DEFAULT_MODE;
     }
-    if (reset && !this.folderInput.value) {
-      const home = this.ctx.store.snapshot?.meta.home;
-      this.folderInput.value = readPref(FOLDER_KEY) || (home ? `${home.replace(/\/+$/, '')}/Frinus` : '');
-    }
+    this.syncFolder();
   }
 
   render(): void {
@@ -257,6 +412,8 @@ export class NewChatPanel implements UiComponent {
 
   private async start(): Promise<void> {
     if (this.busy) return;
+    // Conta escolhida agora (ex.: setas + Enter): espera chegar a pasta dela antes de abrir.
+    if (this.folderLoad && !this.folderTouched) await this.folderLoad;
     const account = this.accountValue;
     const folder = this.folderInput.value.trim();
     const mode = this.modeSelect.value || DEFAULT_MODE;
@@ -270,6 +427,7 @@ export class NewChatPanel implements UiComponent {
     try {
       await this.ctx.terminals?.newSession(folder, account, mode);
       writePref(FOLDER_KEY, folder);
+      writePref(ACCOUNT_FOLDER_KEY + account, folder);
       writePref(ACCOUNT_KEY, account);
       writePref(MODE_KEY, mode);
       this.el.close();

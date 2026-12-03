@@ -189,11 +189,20 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
   topbar.panelGroup.prepend(history.button);
   // Terminal do agente: o interativo se a sessão roda aqui; senão o de leitura, com "Assumir daqui" para
   // continuar nesta janela (sem o de leitura, o interativo mostra o aviso de "em outro terminal").
-  pty.onShow = () => terminal.close();
+  // Várias janelas interativas convivem com o terminal ao vivo; só o ao vivo do MESMO agente fecha (assumido aqui).
+  pty.onShow = (id) => {
+    if (terminal.agentId === id) terminal.close();
+  };
+  /** O terminal deste agente seria o interativo (pty rodando aqui, ou dá para abrir/assumir sem o ao vivo). */
+  const usesPty = (id: string) => {
+    const readOnly = !!store.snapshot?.meta.terminal && !store.replaying;
+    return !!pty.ptyOf(id) || (pty.enabled && !readOnly && ctx.agent(id)?.kind === 'main');
+  };
   const router: TerminalRouter = {
     get openAgentId() {
-      return pty.isOpen ? pty.agentId : terminal.agentId;
+      return pty.agentId ?? terminal.agentId;
     },
+    isOpenFor: (id) => pty.isOpenFor(id) || terminal.agentId === id,
     get available() {
       return pty.enabled || (!!store.snapshot?.meta.terminal && !store.replaying);
     },
@@ -203,17 +212,17 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
     },
     newSession: (cwd, account, mode) => pty.newSession(cwd, account, mode),
     open(id, opener) {
-      const readOnly = !!store.snapshot?.meta.terminal && !store.replaying;
-      if (pty.ptyOf(id) || (pty.enabled && !readOnly && ctx.agent(id)?.kind === 'main')) pty.openAgent(id);
-      else {
-        pty.close();
-        terminal.open(id, opener);
-      }
+      if (usesPty(id)) pty.openAgent(id);
+      else terminal.open(id, opener);
+    },
+    switchTo(id) {
+      if (usesPty(id)) pty.switchTo(id);
+      else terminal.open(id);
     },
     toggle(id, opener) {
-      if (router.openAgentId === id) {
-        pty.close();
-        terminal.close();
+      if (router.isOpenFor(id)) {
+        pty.closeAgent(id);
+        if (terminal.agentId === id) terminal.close();
       } else router.open(id, opener);
     },
   };
@@ -274,7 +283,7 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
       root.classList.toggle('is-city', on);
       if (on) {
         if (terminal.isOpen) terminal.close();
-        if (pty.isOpen) pty.close();
+        if (pty.isOpen) pty.closeAll();
         if (ctx.isNarrow() && panels.sidebar) ctx.togglePanel('sidebar', false);
       }
       invalidate();

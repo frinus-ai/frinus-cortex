@@ -424,6 +424,11 @@ class AgentView {
     );
   }
 
+  /** Há um pedido de permissão ou pergunta à mostra para responder por aqui. */
+  get asking(): boolean {
+    return this.perm.visible;
+  }
+
   get agentId(): string {
     return this.id;
   }
@@ -677,7 +682,7 @@ class AgentView {
   private renderTerminalButton(live: boolean, provider = providerOf(this.last)): void {
     const router = this.ctx.terminals;
     const available = (router ? router.available : !!this.ctx.store.snapshot?.meta.terminal) && access().terminal;
-    const open = (router ? router.openAgentId : this.terminal.agentId) === this.id;
+    const open = !!this.id && (router ? router.isOpenFor(this.id) : this.terminal.agentId === this.id);
     // Interativo: o Claude Code roda aqui (pty) ou roda noutro terminal e dá para assumir pela janela.
     const readOnly = !!this.ctx.store.snapshot?.meta.terminal;
     const kind = !this.id ? '' : router?.interactive(this.id) ? 'interativo' : !readOnly && this.pty.enabled && ptyControllable(this.last) ? 'em outro terminal' : 'ao vivo';
@@ -1004,5 +1009,7 @@ export class Drawer implements UiComponent {
       setText(this.heading, tr('Sala'));
       this.roomView.render();
     }
+    // Pedido para responder ("precisam de você"): a gaveta fica por cima de qualquer terminal, mesmo maximizado.
+    this.el.classList.toggle('is-asking', sel?.type === 'agent' && this.agentView.asking);
   }
 }

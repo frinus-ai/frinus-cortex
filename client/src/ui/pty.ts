@@ -2,7 +2,8 @@
 // Ao contrário do terminal ao vivo (ui/terminal.ts, que mostra a conversa), aqui dá para digitar, responder e encerrar.
 // Sessão aberta noutro terminal (ex.: Windows Terminal) abre primeiro no terminal ao vivo, com "Assumir daqui";
 // esta janela só mostra o aviso de "em outro terminal" quando o terminal ao vivo está desligado. As abas trocam
-// entre os agentes do mesmo projeto; as duas janelas se revezam no mesmo lugar.
+// entre os agentes do mesmo projeto dentro da mesma janela. Várias janelas podem ficar abertas ao mesmo tempo
+// (PtyWindows): cada uma com o seu terminal, movível e maximizável; a clicada vem para a frente.
 // As teclas não vazam para os atalhos do escritório (T, P, M, Esc...): Esc, por exemplo, interrompe o Claude.
 // Fechar a janela não encerra a sessão; "Encerrar" encerra (e a janela fecha sozinha logo depois).
 import type { AgentInfo, PtyInfo } from '../../../shared/types';
@@ -39,7 +40,26 @@ export interface PtyControl {
 /** Depois que o Claude Code encerra, a janela mostra "encerrado" por um instante e fecha sozinha. */
 export const AUTO_CLOSE_MS = 1_500;
 
-export class PtyPanel implements UiComponent, PtyControl {
+/** Quantas janelas de terminal podem ficar abertas; passando disso, a mais antiga (no uso) é reaproveitada. */
+export const MAX_PTY_WINDOWS = 6;
+
+/** Deslocamento de cada janela nova em relação à anterior (px), para uma não esconder a outra por inteiro. */
+const CASCADE_PX = 32;
+
+/** O que a janela pede ao gerenciador das janelas. */
+interface PtyWindowHost {
+  /** Aba clicada: outro agente do projeto (já aberto noutra janela vem para a frente). */
+  pick(win: PtyWindow, agentId: string): void;
+  /** A janela foi clicada ou recebeu o foco. */
+  raise(win: PtyWindow): void;
+  /** A janela apareceu mostrando este agente. */
+  shown(win: PtyWindow, agentId: string): void;
+  /** A janela fechou. */
+  closed(win: PtyWindow): void;
+}
+
+/** Uma janela de terminal interativo. */
+export class PtyWindow implements PtyControl {
   readonly el: HTMLElement;
   private pane: PtyPane | null = null;
   private loading: Promise<PtyPane> | null = null;
@@ -56,14 +76,19 @@ export class PtyPanel implements UiComponent, PtyControl {
   private actions: TermActions;
   private tabs: TermTabs;
   private movable: Movable;
-  /** Avisado quando a janela aparece (o terminal ao vivo fecha: a janela é uma só). */
-  onShow: (() => void) | null = null;
+  /** Vez em que veio para a frente (a mais antiga é a reaproveitada quando já há janelas demais). */
+  lastUsed = 0;
   /** Agente a selecionar quando aparecer no snapshot (sessão recém-aberta ou assumida). */
   private pendingSelect: string | null = null;
   /** Fechamento automático agendado (sessão encerrada). */
   private autoClose: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(private ctx: UiContext) {
+  constructor(
+    private ctx: UiContext,
+    private host: PtyWindowHost,
+    /** Posição da janela na pilha: 0 usa o lugar guardado de sempre; as outras, um lugar próprio cada. */
+    readonly slot: number,
+  ) {
     const icon = h('span', { class: 'ui-term__icon', attrs: { 'aria-hidden': 'true' } });
     icon.innerHTML = ICONS.terminal;
     this.accEl = createAccountChip('sm');
@@ -73,7 +98,7 @@ export class PtyPanel implements UiComponent, PtyControl {
     this.actions = new TermActions(ctx, this, false, async () => {
       if (this.info) await closePty(this.info.id);
     });
-    this.tabs = new TermTabs(ctx);
+    this.tabs = new TermTabs(ctx, (id) => this.host.pick(this, id));
     const close = iconButton(ICONS.close, tr('Fechar a janela (a sessão continua rodando)'), () => this.close(), 'ui-icon-btn--sm ui-term__close');
     const bar = h(
       'div',
@@ -84,7 +109,10 @@ export class PtyPanel implements UiComponent, PtyControl {
       this.stateEl,
       h('span', { class: 'ui-pty__live', text: tr('interativo') }),
       this.actions.el,
-      maximizeButton(() => this.movable, () => requestAnimationFrame(() => this.pane?.refit(true))),
+      maximizeButton(() => this.movable, () => {
+        this.host.raise(this);
+        requestAnimationFrame(() => this.pane?.refit(true));
+      }),
       close,
     );
     this.screen = h('div', { class: 'ui-pty__body' });
@@ -96,12 +124,20 @@ export class PtyPanel implements UiComponent, PtyControl {
       this.awayTitle,
       h('p', { class: 'ui-muted', text: tr('Use "Assumir daqui" (no topo) para encerrar lá e continuar a mesma conversa nesta janela, podendo digitar.') }),
     );
-    this.el = h('section', { class: 'ui-term ui-pty', role: 'dialog', hidden: true, attrs: { 'aria-label': tr('Terminal') } }, bar, this.tabs.el, this.screen, this.away);
+    this.el = h('section', { class: 'ui-term ui-pty', role: 'dialog', hidden: true, tabIndex: -1, attrs: { 'aria-label': tr('Terminal') } }, bar, this.tabs.el, this.screen, this.away);
     // Teclas digitadas no terminal são do Claude Code, não dos atalhos do escritório.
     this.el.addEventListener('keydown', (e) => e.stopPropagation());
-    this.movable = new Movable(this.el, bar, { key: 'habblaud.move.term', enabled: () => !ctx.isNarrow(), onMove: () => this.pane?.refit(true) });
+    this.movable = new Movable(this.el, bar, { key: slot === 0 ? 'habblaud.move.term' : `habblaud.move.term.${slot}`, enabled: () => !ctx.isNarrow(), onMove: () => this.pane?.refit(true) });
     this.el.addEventListener('keyup', (e) => e.stopPropagation());
+    // Clicar (ou focar com Tab) numa janela a traz para a frente das outras.
+    this.el.addEventListener('pointerdown', () => this.host.raise(this), true);
+    this.el.addEventListener('focusin', () => this.host.raise(this));
   }
+
+  get movableBox(): Movable {
+    return this.movable;
+  }
+
 
   get enabled(): boolean {
     return !!this.ctx.store.snapshot?.meta.pty?.enabled && !this.ctx.store.replaying;
@@ -126,7 +162,7 @@ export class PtyPanel implements UiComponent, PtyControl {
 
   openAgent(agentId: string): void {
     const p = this.ptyOf(agentId);
-    if (p) return this.show(p);
+    if (p) return this.showPty(p);
     this.cancelAutoClose();
     this.pane?.detach();
     this.info = null;
@@ -142,18 +178,20 @@ export class PtyPanel implements UiComponent, PtyControl {
     this.pane?.detach();
     this.info = null;
     this.external = null;
+    if (this.movable.maximized) this.movable.toggleMaximize(false);
     this.el.hidden = true;
+    this.host.closed(this);
     this.ctx.invalidate();
   }
 
   async takeover(agentId: string): Promise<void> {
     const p = await takeoverAgent(agentId);
-    if (p) this.show(p, true);
+    if (p) this.showPty(p, true);
   }
 
   async newSession(cwd: string, account?: string, mode?: string): Promise<void> {
     const p = await createPty(cwd, account, mode);
-    if (p) this.show(p, true);
+    if (p) this.showPty(p, true);
   }
 
   async stop(agentId: string): Promise<void> {
@@ -190,7 +228,7 @@ export class PtyPanel implements UiComponent, PtyControl {
   private renderExternal(id: string): void {
     // Assumida (por aqui ou por outra aba do navegador): vira o terminal de verdade.
     const own = this.ptyOf(id);
-    if (own) return this.show(own);
+    if (own) return this.showPty(own);
     const agent = this.ctx.agent(id);
     setText(this.nameEl, agent?.name ?? tr('Agente'));
     if (agent) updateAccountChip(this.accEl, this.ctx.account(agent.account), agent.account);
@@ -228,10 +266,19 @@ export class PtyPanel implements UiComponent, PtyControl {
   private reveal(): void {
     if (this.el.hidden) this.movable.restore();
     this.el.hidden = false;
-    this.onShow?.();
+    const id = this.agentId;
+    if (id) this.host.shown(this, id);
+    this.host.raise(this);
   }
 
-  private show(p: PtyInfo, fresh = false): void {
+  /** Traz o foco para o terminal (ao vir para a frente pelo botão ou pela aba de outra janela). */
+  focus(): void {
+    if (this.pane && this.info) this.pane.focus();
+    else this.el.focus();
+  }
+
+  /** Mostra o pty nesta janela (`fresh` = sessão recém-criada: seleciona o agente quando ele aparecer). */
+  showPty(p: PtyInfo, fresh = false): void {
     this.cancelAutoClose();
     this.info = p;
     this.external = null;
@@ -257,5 +304,179 @@ export class PtyPanel implements UiComponent, PtyControl {
       return this.pane;
     });
     return this.loading;
+  }
+}
+
+/**
+ * As janelas de terminal interativo. Abrir o terminal de um agente que ainda não tem janela abre uma nova (as outras
+ * continuam abertas); o de um agente que já tem janela traz essa janela para a frente. "Fechar" e o agente aberto
+ * (`agentId`) valem para a janela da frente.
+ */
+export class PtyPanel implements UiComponent, PtyControl {
+  /** Contêiner das janelas (não ocupa espaço: cada janela se posiciona sozinha). */
+  readonly el: HTMLElement;
+  private wins: PtyWindow[] = [];
+  private front: PtyWindow | null = null;
+  private clock = 0;
+  /** Avisado quando uma janela aparece mostrando o agente (o terminal ao vivo dele fecha). */
+  onShow: ((agentId: string) => void) | null = null;
+  private readonly host: PtyWindowHost;
+
+  constructor(private ctx: UiContext) {
+    this.el = h('div', { class: 'ui-pty-stack' });
+    this.host = {
+      pick: (win, id) => this.pick(win, id),
+      raise: (win) => this.raise(win),
+      shown: (_win, id) => this.onShow?.(id),
+      closed: (win) => {
+        win.el.classList.remove('is-front');
+        if (this.front === win) {
+          this.front = null;
+          const next = this.openWindows().sort((a, b) => b.lastUsed - a.lastUsed)[0];
+          if (next) this.raise(next);
+        }
+      },
+    };
+  }
+
+  get enabled(): boolean {
+    return !!this.ctx.store.snapshot?.meta.pty?.enabled && !this.ctx.store.replaying;
+  }
+
+  get reason(): string {
+    if (this.ctx.store.replaying) return tr('Sem terminal no timelapse');
+    return this.ctx.store.snapshot?.meta.pty?.reason ?? tr('Terminal interativo desligado');
+  }
+
+  get isOpen(): boolean {
+    return this.openWindows().length > 0;
+  }
+
+  /** Agente da janela da frente. */
+  get agentId(): string | null {
+    return this.front?.isOpen ? this.front.agentId : null;
+  }
+
+  /** Há uma janela aberta com este agente? */
+  isOpenFor(agentId: string): boolean {
+    return !!this.windowOf(agentId);
+  }
+
+  ptyOf(agentId: string): PtyInfo | undefined {
+    return this.ctx.store.snapshot?.ptys?.find((p) => p.agentId === agentId && p.exitedAt === undefined);
+  }
+
+  /** Abre o agente: a janela dele, se já existe; senão uma janela nova. */
+  openAgent(agentId: string): void {
+    const own = this.windowOf(agentId);
+    if (own) return this.bringToFront(own);
+    // Tela estreita: as janelas ocupariam o mesmo lugar, uma escondendo a outra; continua uma só, como antes.
+    if (this.ctx.isNarrow()) return this.switchTo(agentId);
+    this.freeWindow().openAgent(agentId);
+  }
+
+  /** Troca a janela da frente para o agente (clique no nome dele); sem janela aberta, abre uma. */
+  switchTo(agentId: string): void {
+    const own = this.windowOf(agentId);
+    if (own) return this.bringToFront(own);
+    const win = this.front?.isOpen ? this.front : this.freeWindow();
+    win.openAgent(agentId);
+  }
+
+  /** Fecha a janela da frente. */
+  close(): void {
+    if (this.front?.isOpen) this.front.close();
+  }
+
+  /** Fecha a janela deste agente. */
+  closeAgent(agentId: string): void {
+    this.windowOf(agentId)?.close();
+  }
+
+  closeAll(): void {
+    for (const w of this.openWindows()) w.close();
+  }
+
+  async takeover(agentId: string): Promise<void> {
+    // A janela que já mostra a sessão "em outro terminal" vira o terminal de verdade; senão, uma janela nova.
+    const win = this.windowOf(agentId) ?? this.target();
+    await win.takeover(agentId);
+  }
+
+  async newSession(cwd: string, account?: string, mode?: string): Promise<void> {
+    const p = await createPty(cwd, account, mode);
+    if (p) this.target().showPty(p, true);
+  }
+
+  async stop(agentId: string): Promise<void> {
+    await stopAgent(agentId);
+    this.ctx.announce(tr('Sessão encerrada.'));
+  }
+
+  render(): void {
+    for (const w of this.wins) if (w.isOpen) w.render();
+  }
+
+  private openWindows(): PtyWindow[] {
+    return this.wins.filter((w) => w.isOpen);
+  }
+
+  private windowOf(agentId: string): PtyWindow | undefined {
+    return this.wins.find((w) => w.isOpen && w.agentId === agentId);
+  }
+
+  /** Aba clicada numa janela: o agente já aberto noutra vem para a frente; senão a própria janela troca para ele. */
+  private pick(win: PtyWindow, agentId: string): void {
+    const own = this.windowOf(agentId);
+    if (own && own !== win) return this.bringToFront(own);
+    const readOnly = !!this.ctx.store.snapshot?.meta.terminal && !this.ctx.store.replaying;
+    if (this.ptyOf(agentId) || (this.enabled && !readOnly && this.ctx.agent(agentId)?.kind === 'main')) win.openAgent(agentId);
+    else this.ctx.terminals?.open(agentId);
+  }
+
+  private bringToFront(win: PtyWindow): void {
+    this.raise(win);
+    requestAnimationFrame(() => win.focus());
+  }
+
+  private raise(win: PtyWindow): void {
+    win.lastUsed = ++this.clock;
+    if (this.front === win) return;
+    this.front?.el.classList.remove('is-front');
+    this.front = win;
+    win.el.classList.add('is-front');
+    this.ctx.invalidate();
+  }
+
+  /** Onde abrir uma sessão nova: janela livre; em tela estreita, a da frente (uma janela só). */
+  private target(): PtyWindow {
+    return this.ctx.isNarrow() && this.front?.isOpen ? this.front : this.freeWindow();
+  }
+
+  /** Uma janela fechada para reaproveitar, uma nova ou, no limite, a usada há mais tempo. */
+  private freeWindow(): PtyWindow {
+    const idle = this.wins.filter((w) => !w.isOpen).sort((a, b) => a.slot - b.slot)[0];
+    if (idle) return idle;
+    if (this.wins.length < MAX_PTY_WINDOWS) {
+      const slot = this.wins.length;
+      const win = new PtyWindow(this.ctx, this.host, slot);
+      this.wins.push(win);
+      this.el.append(win.el);
+      if (slot > 0) this.cascade(win);
+      return win;
+    }
+    return [...this.wins].sort((a, b) => a.lastUsed - b.lastUsed)[0];
+  }
+
+  /** Janela nova sem lugar guardado: abre deslocada da janela da frente (ou da primeira), para as duas aparecerem. */
+  private cascade(win: PtyWindow): void {
+    if (win.movableBox.floating || this.ctx.isNarrow()) return;
+    const ref = (this.front?.isOpen ? this.front : this.wins[0]).el;
+    const wasHidden = ref.hidden;
+    ref.hidden = false;
+    const r = ref.getBoundingClientRect();
+    ref.hidden = wasHidden;
+    if (!r.width || !r.height) return;
+    win.movableBox.place({ x: r.left + CASCADE_PX, y: r.top + CASCADE_PX, w: r.width, h: r.height });
   }
 }

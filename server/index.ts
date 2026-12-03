@@ -439,12 +439,14 @@ const api = createApiHandler({
   dictation,
   deliveries,
   files: deliveryFiles,
-  spawnFolders: async () => {
+  spawnFolders: async (account) => {
     const snap = hub.current();
     const last = new Map<string, number>();
-    for (const a of snap.agents) last.set(a.roomId, Math.max(last.get(a.roomId) ?? 0, a.lastEventAt ?? 0));
-    const rooms = snap.rooms.filter((r) => !isDemoId(r.id)).map((r) => ({ path: r.path, lastAt: last.get(r.id) ?? 0 }));
-    return recentFolders(history ? await history.list().catch(() => []) : [], rooms);
+    // Com conta: só as salas onde ela tem agente e só as sessões dela.
+    for (const a of snap.agents) if (!account || a.account === account) last.set(a.roomId, Math.max(last.get(a.roomId) ?? 0, a.lastEventAt ?? 0));
+    const rooms = snap.rooms.filter((r) => !isDemoId(r.id) && (!account || last.has(r.id))).map((r) => ({ path: r.path, lastAt: last.get(r.id) ?? 0 }));
+    const sessions = history ? await history.list().catch(() => []) : [];
+    return recentFolders(account ? sessions.filter((s) => s.account === account) : sessions, rooms);
   },
   codexLive,
   stats,

@@ -3377,4 +3377,13 @@ export const FR: Readonly<Record<string, string>> = {
   "Frinus Córtex — a interface visual do Frinus (tema \"Cérebro\"). Baseado no Habblaud (MIT) por Márcio Junior.": "Frinus Córtex — l’interface visuelle de Frinus (thème « Cerveau »). Basé sur Habblaud (MIT) de Márcio Junior.",
   "Cérebro: a constelação neural do Frinus — cada sessão é um soma, cada subagente um neurônio, a memória pulsa em âmbar até o hipocampo (padrão). Pixel: o visual clássico em pixel art. Automático: Halloween em outubro e Natal de 1º de novembro a 26 de dezembro.": "Cerveau : la constellation neuronale de Frinus — chaque session est un soma, chaque sous-agent un neurone, la mémoire pulse en ambre jusqu’à l’hippocampe (par défaut). Pixel : le look pixel art classique. Automatique : Halloween en octobre et Noël du 1er novembre au 26 décembre.",
   "Córtex": "Cortex",
+
+  // Nova conversa: pasta padrão por conta (client/src/ui/newchat.ts)
+  "Pastas mais usadas com esta conta": "Dossiers les plus utilisés avec ce compte",
+  "Pasta padrão desta conta (clique para deixar de ser)": "Dossier par défaut de ce compte (cliquez pour le retirer)",
+  "Fixar como pasta padrão desta conta": "Définir comme dossier par défaut de ce compte",
+  "Deixar de ser a pasta padrão: {0}": "Retirer comme dossier par défaut : {0}",
+  "Fixar como pasta padrão: {0}": "Définir comme dossier par défaut : {0}",
+  "Pasta padrão desta conta removida.": "Dossier par défaut de ce compte retiré.",
+  "Pasta padrão desta conta fixada.": "Dossier par défaut de ce compte défini.",
 };

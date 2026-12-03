@@ -7662,6 +7662,10 @@ html.is-replay #world {
   animation: none;
 }
 
+.ui-term.is-max.is-front {
+  z-index: 47;
+}
+
 .ui-term.is-max .ui-move-handle {
   cursor: default;
 }
@@ -11696,6 +11700,67 @@ html.is-replay #world {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 12px;
 }
+/* Atalhos das pastas da conta (a fixada e as mais usadas); a estrela fixa a pasta padrão. */
+.ui-newchat__shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.ui-newchat__shortcut-wrap {
+  display: inline-flex;
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--ui-bg-soft);
+  overflow: hidden;
+}
+.ui-newchat__shortcut,
+.ui-newchat__pin {
+  appearance: none;
+  border: 0;
+  background: none;
+  color: var(--ui-text);
+  font: 12px/1.2 var(--font-ui);
+  cursor: pointer;
+}
+.ui-newchat__shortcut {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 8px;
+}
+.ui-newchat__shortcut-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-newchat__shortcut.is-selected {
+  background: color-mix(in srgb, var(--st-working) 14%, var(--ui-bg-soft));
+}
+.ui-newchat__shortcut-wrap:has(.is-selected) {
+  border-color: color-mix(in srgb, var(--st-working) 70%, transparent);
+}
+.ui-newchat__pin {
+  padding: 0 8px;
+  border-left: 1px solid var(--ui-line-strong);
+  color: var(--ui-muted);
+}
+.ui-newchat__pin.is-on {
+  color: #ffb547;
+}
+.ui-newchat__shortcut:hover,
+.ui-newchat__pin:hover {
+  background: color-mix(in srgb, var(--st-working) 10%, transparent);
+}
+.ui-newchat__shortcut:focus-visible,
+.ui-newchat__pin:focus-visible {
+  outline: 2px solid #6C3FC4;
+  outline-offset: -2px;
+}
 .ui-newchat__folder-pick {
   flex: none;
   display: inline-flex;
@@ -12177,4 +12242,28 @@ select option:checked {
 .ui-about__updnote {
   color: var(--ui-faint);
   font-size: 12px;
+}
+
+/* Várias janelas de terminal interativo (ui/pty.ts): o contêiner não ocupa espaço; a janela usada por último fica
+   por cima das outras (em telas estreitas todas ocupam o mesmo lugar e valem as regras de lá). */
+.ui-pty-stack {
+  display: contents;
+}
+
+@media (min-width: 901px) {
+  .ui-term.ui-pty.is-front:not(.is-max) {
+    z-index: 32;
+  }
+}
+
+/* Gaveta com pedido para responder ("precisam de você"): por cima de qualquer terminal, inclusive maximizado
+   (fim do arquivo: vence a gaveta solta e as regras de telas estreitas). */
+.ui-drawer.is-asking {
+  z-index: 48;
+}
+
+@media (max-width: 600px) {
+  .ui-drawer.is-asking {
+    z-index: 59;
+  }
 }
