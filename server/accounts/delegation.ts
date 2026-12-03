@@ -29,22 +29,26 @@ import { basename, dirname, join } from 'node:path';
 import { discoverClaudeDirs } from './detect';
 
 // ---------------------------------------------------------------------------------------------
-// Texto canônico (IDÊNTICO ao do backend — template GET /agents/{id}/claude-agent e payload do reorient).
-// Não reescrever: a frente de backend injeta exatamente este bloco.
+// Texto canônico — IDÊNTICO ao do backend (DELEGATION_THIN_PT em
+// agent/src/api/routers/agents.py: template GET /agents/{id}/claude-agent e payload do reorient).
+// Reconciliado palavra por palavra com o DELEGACAO_RULE_PT publicado pela task 55385423 (output_data)
+// em 2026-12-03. Não reescrever de forma divergente: mantenha os dois lados em sincronia byte a byte.
 // ---------------------------------------------------------------------------------------------
 
 /** Bloco canônico, entre os marcadores em agents/frinus.md e no additionalContext do SessionStart. */
 export const DELEGATION_BLOCK = [
   '## Delegação no Claude Code (regra que sobrevive à compactação)',
-  '- Para delegar a um especialista: `agent_list()` (uma vez por sessão; guarde o roster) → opcionalmente `task_create(assigned_agent_id=...)` → `Agent(subagent_type="frinus-specialist", prompt="AGENT_ID: <uuid>\\n[TASK_ID: <uuid>]\\n\\n<brief autocontido>")`.',
+  '- Toda delegação passa por uma TAREFA (obrigatória). Fluxo: `agent_list()` (uma vez por sessão; guarde o roster) → `task_create(assigned_agent_id=<uuid do especialista>, universe_id=<universo do projeto>, input_data={"papel": "executor|executor-critico|revisor|revisor-critico|testador", "brief": "<brief autocontido>"})` → `Agent(subagent_type="frinus-specialist", model=<sonnet|opus|haiku>, prompt="AGENT_ID: <uuid>\\nTASK_ID: <uuid>")`.',
+  '- O brief vai na TAREFA (`input_data.brief`), nunca no prompt: o prompt carrega só `AGENT_ID` + `TASK_ID`. O especialista lê o brief da tarefa no bootstrap worker.',
+  '- O `model` é escolhido por risco do card (sonnet padrão, opus em card crítico) e passado na chamada `Agent`.',
   '- **Nunca** use `general-purpose`, `claude`, `Explore` nem omita `subagent_type`: ou você faz, ou delega a um especialista via `frinus-specialist`.',
   '- Após uma compactação de contexto, chame `agent_reorient` antes de continuar.',
 ].join('\n');
 
 /** Motivo da negação (exato), devolvido pelo hook PreToolUse ao Claude Code. */
 export const DENY_REASON =
-  'Delegação a agente genérico bloqueada pelo Frinus: chame agent_list() e delegue via ' +
-  'Agent(subagent_type="frinus-specialist", prompt começando com AGENT_ID: <uuid>), ou faça você mesmo.';
+  'Delegação a agente genérico bloqueada pelo Frinus: crie a tarefa (task_create, brief em input_data) e delegue via ' +
+  'Agent(subagent_type="frinus-specialist", model=<sonnet|opus|haiku>, prompt começando com AGENT_ID: <uuid> e TASK_ID: <uuid>), ou faça você mesmo.';
 
 export const BLOCK_START = '<!-- frinus:delegation:start -->';
 export const BLOCK_END = '<!-- frinus:delegation:end -->';
