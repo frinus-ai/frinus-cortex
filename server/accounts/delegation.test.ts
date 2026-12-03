@@ -56,13 +56,14 @@ describe('regra de delegação (Modo Projeto nativo)', () => {
 
   it('diz que o brief vai na tarefa (input_data.brief), não no prompt', () => {
     expect(DELEGATION_BLOCK).toMatch(/brief.*(na tarefa|input_data\.brief)/i);
-    expect(DELEGATION_BLOCK).toContain('input_data={"brief"');
+    expect(DELEGATION_BLOCK).toContain('"brief": "<brief autocontido>"');
+    expect(DELEGATION_BLOCK).toContain('O brief vai na TAREFA (`input_data.brief`)');
   });
 
-  it('trata a tarefa como obrigatória, com o bootstrap criando-a se faltar', () => {
+  it('trata a tarefa como obrigatória e ancora no universo do projeto', () => {
     expect(DELEGATION_BLOCK).toMatch(/TAREFA \(obrigatória\)/);
-    expect(DELEGATION_BLOCK).toContain('mode="worker"');
-    expect(DELEGATION_BLOCK).toMatch(/bootstrap cria a tarefa/);
+    expect(DELEGATION_BLOCK).toContain('universe_id=<universo do projeto>');
+    expect(DELEGATION_BLOCK).toContain('no bootstrap worker');
   });
 
   it('continua proibindo general-purpose/claude/Explore', () => {

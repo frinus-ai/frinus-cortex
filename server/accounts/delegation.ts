@@ -29,23 +29,18 @@ import { basename, dirname, join } from 'node:path';
 import { discoverClaudeDirs } from './detect';
 
 // ---------------------------------------------------------------------------------------------
-// Texto canônico (deve ficar IDÊNTICO ao do backend — template GET /agents/{id}/claude-agent e
-// payload do reorient). A frente de backend (Modo Projeto nativo, task 55385423) injeta exatamente
-// este bloco; mantenha os dois em sincronia.
-//
-// ⚠️ CONFERÊNCIA PENDENTE (2026-12-03): a task 55385423 ainda não publicou o texto final em
-// output_data. Este bloco está ALINHADO ao plano docs/planos/modo-projeto-nativo.md (Revisão 03/12
-// tarde): delegação sempre ao `frinus-specialist` com `model` na chamada Agent, AGENT_ID + TASK_ID no
-// prompt, brief/papel na tarefa (input_data), tarefa OBRIGATÓRIA (o bootstrap worker cria se faltar).
-// Quando a task 55385423 publicar o texto, confira palavra por palavra e reconcilie.
+// Texto canônico — IDÊNTICO ao do backend (DELEGATION_THIN_PT em
+// agent/src/api/routers/agents.py: template GET /agents/{id}/claude-agent e payload do reorient).
+// Reconciliado palavra por palavra com o DELEGACAO_RULE_PT publicado pela task 55385423 (output_data)
+// em 2026-12-03. Não reescrever de forma divergente: mantenha os dois lados em sincronia byte a byte.
 // ---------------------------------------------------------------------------------------------
 
 /** Bloco canônico, entre os marcadores em agents/frinus.md e no additionalContext do SessionStart. */
 export const DELEGATION_BLOCK = [
   '## Delegação no Claude Code (regra que sobrevive à compactação)',
-  '- Toda delegação tem uma TAREFA (obrigatória) e vai ao especialista `frinus-specialist`. O brief fica na tarefa (`input_data.brief`), nunca no prompt.',
-  '- Fluxo: `agent_list()` (uma vez por sessão; guarde o roster) → `task_create(assigned_agent_id="<uuid>", input_data={"brief":"<brief autocontido>","papel":"executor|revisor|testador"})` → `Agent(subagent_type="frinus-specialist", model=<sonnet|opus|haiku>, prompt="AGENT_ID: <uuid>\\nTASK_ID: <uuid>")`.',
-  '- O `model` vai na chamada `Agent` (sonnet padrão; opus em card crítico). O prompt leva SÓ `AGENT_ID` + `TASK_ID`; o subagente faz `agent_bootstrap(agent_id, task_id, mode="worker")` e lê o brief da tarefa. Esqueceu o TASK_ID? O bootstrap cria a tarefa — mas prefira criá-la já com o brief.',
+  '- Toda delegação passa por uma TAREFA (obrigatória). Fluxo: `agent_list()` (uma vez por sessão; guarde o roster) → `task_create(assigned_agent_id=<uuid do especialista>, universe_id=<universo do projeto>, input_data={"papel": "executor|executor-critico|revisor|revisor-critico|testador", "brief": "<brief autocontido>"})` → `Agent(subagent_type="frinus-specialist", model=<sonnet|opus|haiku>, prompt="AGENT_ID: <uuid>\\nTASK_ID: <uuid>")`.',
+  '- O brief vai na TAREFA (`input_data.brief`), nunca no prompt: o prompt carrega só `AGENT_ID` + `TASK_ID`. O especialista lê o brief da tarefa no bootstrap worker.',
+  '- O `model` é escolhido por risco do card (sonnet padrão, opus em card crítico) e passado na chamada `Agent`.',
   '- **Nunca** use `general-purpose`, `claude`, `Explore` nem omita `subagent_type`: ou você faz, ou delega a um especialista via `frinus-specialist`.',
   '- Após uma compactação de contexto, chame `agent_reorient` antes de continuar.',
 ].join('\n');
