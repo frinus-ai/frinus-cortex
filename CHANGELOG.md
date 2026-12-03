@@ -13,6 +13,29 @@ do meio (0.**3**.0).
 > As versões abaixo com número `0.x` são do Frinus Córtex (distribuição ao cliente). As `1.x` acima são do
 > Habblaud, o motor de base, e ficam aqui como histórico do fork.
 
+## [0.2.11] - 2026-12-03
+
+### Adicionado
+
+- **Vários terminais abertos ao mesmo tempo.** Abrir o terminal de outro agente (pelo botão de terminal, pela tecla T
+  ou por uma conversa nova) abre uma janela nova, sem fechar a anterior. Cada janela se move, maximiza e fecha sozinha;
+  a que você clica vem para a frente, e as novas abrem um pouco deslocadas para uma não esconder a outra. Clicar no
+  nome de outro agente continua trocando a janela da frente para ele. Em telas estreitas e no celular, segue uma
+  janela só.
+- **Pasta padrão por conta na Nova conversa.** Ao escolher a conta, a pasta dela já vem preenchida: a que você fixou
+  como padrão (estrela), senão a última usada com essa conta, senão a mais recente do histórico dela. Logo abaixo,
+  atalhos com as pastas mais usadas da conta, para escolher com um clique.
+
+### Alterado
+
+- **Enter começa a Nova conversa.** Escolher a conta (setas) e apertar Enter já abre a conversa na pasta padrão
+  dela, como clicar em "Começar conversa".
+
+### Corrigido
+
+- **"Precisam de você" abria por trás do terminal.** Com um pedido de permissão ou uma pergunta para responder, o
+  painel do agente agora fica por cima de qualquer terminal, inclusive maximizado.
+
 ## [0.2.10] - 2026-12-03
 
 ### Corrigido
