@@ -13,6 +13,16 @@ do meio (0.**3**.0).
 > As versões abaixo com número `0.x` são do Frinus Córtex (distribuição ao cliente). As `1.x` acima são do
 > Habblaud, o motor de base, e ficam aqui como histórico do fork.
 
+## [0.2.12] - 2026-12-03
+
+### Alterado
+
+- **Regra de delegação do Modo Projeto.** A guarda de delegação (anti general-purpose) passou a usar o texto
+  canônico do Modo Projeto nativo, igual palavra por palavra ao que o Frinus injeta no boot/reorient dos agentes:
+  toda delegação passa por uma tarefa (com `universe_id` e o papel do card), o `model` vai na chamada `Agent` e o
+  prompt leva só `AGENT_ID` + `TASK_ID`. Mantém os dois lados em sincronia e evita instruções conflitantes após uma
+  compactação de contexto.
+
 ## [0.2.11] - 2026-12-03
 
 ### Adicionado
