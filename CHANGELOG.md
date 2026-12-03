@@ -13,6 +13,21 @@ do meio (0.**3**.0).
 > As versões abaixo com número `0.x` são do Frinus Córtex (distribuição ao cliente). As `1.x` acima são do
 > Habblaud, o motor de base, e ficam aqui como histórico do fork.
 
+## [0.2.10] - 2026-12-03
+
+### Corrigido
+
+- **Sessão antiga que voltava depois de reiniciar o computador e não podia ser assumida nem encerrada.** Ao desligar
+  o computador com uma conversa aberta, o registro dela ficava para trás; no Linux, o número do processo antigo podia
+  voltar como parte interna de outro Claude Code, e o Córtex passava a mostrar a conversa velha como aberta, com
+  "Assumir daqui" e "Encerrar" falhando ("não consegui conferir o processo"). Agora o Córtex só considera a sessão
+  aberta se o processo for mesmo o dela (um processo de verdade, iniciado antes do registro).
+- **Atraso ao digitar no terminal e ditado por voz (`/voice`, segurar espaço) que não gravava.** Com o terminal
+  aberto, a cena do escritório continuava se desenhando a 60 quadros por segundo; em computadores sem aceleração de
+  vídeo no navegador, isso atrasava o eco das teclas e as repetições do espaço segurado, e o Claude Code achava que a
+  tecla tinha sido solta. Agora a cena cede o navegador ao terminal: com ele maximizado, ela quase para; enquanto se
+  digita nele, desenha bem menos quadros.
+
 ## [0.2.9] - 2026-11-26
 
 ### Corrigido
