@@ -50,6 +50,20 @@ export interface CreateWorldOptions {
   visit?: boolean;
 }
 
+/**
+ * Intervalo mínimo (ms) entre quadros da cena; 0 = todo quadro. Com o terminal interativo aberto, a cena cede o
+ * navegador a ele: sem GPU (Chrome caindo para renderização por software, comum em Linux/Wayland e em máquinas
+ * fracas), desenhar a cena a 60 quadros/s atrasava o eco das teclas e as repetições do espaço segurado do /voice
+ * (o Claude Code achava que a tecla foi solta e não gravava). Maximizado (cobre a cena): 2 quadros/s; digitando
+ * nele: ~15 quadros/s.
+ */
+export function sceneFrameGapMs(doc: Pick<Document, 'querySelector' | 'activeElement'>): number {
+  const term = doc.querySelector<HTMLElement>('.ui-term:not([hidden])');
+  if (!term) return 0;
+  if (term.classList.contains('is-max')) return 500;
+  return doc.activeElement && term.contains(doc.activeElement) ? 66 : 0;
+}
+
 export function createWorld(canvas: HTMLCanvasElement, store: OfficeStore, o: CreateWorldOptions = {}): WorldApi & { debug: WorldDebug; visit: VisitWorld } {
   let options: WorldOptions = { ...DEFAULT_WORLD_OPTIONS };
   const visitMode = !!o.visit;
@@ -274,8 +288,11 @@ export function createWorld(canvas: HTMLCanvasElement, store: OfficeStore, o: Cr
 
   const loop = (ts: number) => {
     raf = requestAnimationFrame(loop);
+    // Terminal por cima: a cena cede o navegador (ver sceneFrameGapMs).
+    const gap = sceneFrameGapMs(document);
+    if (gap && lastTs && ts - lastTs < gap) return;
     const real = Date.now();
-    const realDt = lastTs ? Math.min(0.1, Math.max(0, (ts - lastTs) / 1000)) : 1 / 60;
+    const realDt = lastTs ? Math.min(Math.max(0.1, gap / 1000), Math.max(0, (ts - lastTs) / 1000)) : 1 / 60;
     lastTs = ts;
     // Timelapse: simulação e desenho no relógio do mundo (acelerado ou parado); a câmera segue no tempo real.
     const k = playback ? Math.max(0, playback.scale()) : 1;

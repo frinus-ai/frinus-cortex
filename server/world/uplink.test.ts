@@ -405,10 +405,12 @@ describe('BuildingUplink: conexão e remessas', () => {
     const h = await start({ tokensVisible: false });
     await waitFor(() => h.world.ws.uplinks.length === 1, 'primeira');
     expect(h.world.ws.uplinks[0].uplink.tokens).toBeUndefined();
-    h.store.setTheme('christmas');
+    // Um tema diferente do automático de hoje (em nov/dez o automático já é 'christmas' e a troca não mudaria nada).
+    const next = h.world.ws.uplinks[0].uplink.theme === 'halloween' ? 'christmas' : 'halloween';
+    h.store.setTheme(next);
     h.uplink.themeChanged();
     await waitFor(() => h.world.ws.uplinks.length === 2, 'tema');
-    expect(h.world.ws.uplinks[1].uplink.theme).toBe('christmas');
+    expect(h.world.ws.uplinks[1].uplink.theme).toBe(next);
   });
 
   it('welcome.building: andares e agentes do mundo até a primeira remessa daqui', async () => {

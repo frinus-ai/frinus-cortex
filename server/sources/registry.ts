@@ -97,11 +97,59 @@ export function registryStatus(e: RegistryEntry): { status?: AgentStatus; waitin
 export function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (err) {
     // EPERM: o processo existe, só não é nosso.
     return (err as NodeJS.ErrnoException).code !== 'ESRCH';
   }
+  // Linux: kill(pid, 0) também aceita o id de uma THREAD de outro processo. Depois de reiniciar o computador, o PID de
+  // um registro antigo (<conta>/sessions/<pid>.json) pode voltar como thread de um Claude novo: a sessão velha parecia
+  // viva para sempre e "Assumir"/"Encerrar" falhavam (o ps não enxerga threads). Só vale se for o líder do processo.
+  const tgid = linuxTgid(pid);
+  return tgid === undefined || tgid === pid;
+}
+
+/** Tgid (id do processo dono) de um pid/tid no Linux; undefined fora do Linux ou se não deu para ler. */
+export function linuxTgid(pid: number, read: (path: string) => string = (p) => readFileSync(p, 'utf8')): number | undefined {
+  if (process.platform !== 'linux') return undefined;
+  try {
+    const m = /^Tgid:\s*(\d+)/m.exec(read(`/proc/${pid}/status`));
+    return m ? Number(m[1]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Folga entre o início real do processo e o `startedAt` do registro (o Claude grava o registro logo ao subir). */
+const PROC_START_SLACK_MS = 60_000;
+
+/**
+ * Início real do processo no Linux, em ms desde 1970 (campo 22 de /proc/<pid>/stat, em ticks desde o boot, + btime de
+ * /proc/stat). undefined fora do Linux ou se não deu para ler.
+ */
+export function linuxProcStartMs(pid: number, read: (path: string) => string = (p) => readFileSync(p, 'utf8')): number | undefined {
+  if (process.platform !== 'linux') return undefined;
+  try {
+    const stat = read(`/proc/${pid}/stat`);
+    // O nome do comando (campo 2) vem entre parênteses e pode ter espaços: conta os campos depois do último ')'.
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    const ticks = Number(fields[19]); // campo 22 = índice 19 depois de "pid (comm)"
+    const btime = /^btime\s+(\d+)/m.exec(read('/proc/stat'));
+    if (!Number.isFinite(ticks) || !btime) return undefined;
+    return Number(btime[1]) * 1000 + (ticks * 1000) / 100; // USER_HZ = 100 em todo Linux de uso geral
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * O processo vivo com este PID é mesmo o que gravou o registro? Um processo que começou DEPOIS do registro é outro
+ * que herdou o número (ex.: registro que sobrou de antes de reiniciar o computador). Sem dado para conferir: confia.
+ */
+export function registryMatchesProcess(e: Pick<RegistryEntry, 'pid' | 'startedAt'>, procStartMs: (pid: number) => number | undefined = linuxProcStartMs): boolean {
+  if (typeof e.startedAt !== 'number' || !Number.isFinite(e.startedAt)) return true;
+  const start = procStartMs(e.pid);
+  if (start === undefined) return true;
+  return start <= e.startedAt + PROC_START_SLACK_MS;
 }
 
 export interface RegistryPoll {
@@ -120,13 +168,16 @@ export class RegistryReader {
   private cache = new Map<string, Cached>();
   private readonly sessionsDir: string;
   private readonly isAlive: (pid: number) => boolean;
+  private readonly procStartMs: (pid: number) => number | undefined;
 
   constructor(
     readonly configDir: string,
-    private readonly opts: { checkPid: boolean; isAlive?: (pid: number) => boolean },
+    private readonly opts: { checkPid: boolean; isAlive?: (pid: number) => boolean; procStartMs?: (pid: number) => number | undefined },
   ) {
     this.sessionsDir = join(configDir, 'sessions');
     this.isAlive = opts.isAlive ?? pidAlive;
+    // Com isAlive injetado (testes, PIDs de mentira), não confere o início real a menos que também venha injetado.
+    this.procStartMs = opts.procStartMs ?? (opts.isAlive ? () => undefined : linuxProcStartMs);
   }
 
   poll(): RegistryPoll {
@@ -165,7 +216,7 @@ export class RegistryReader {
       }
       const e = cached.entry;
       if (!e) continue;
-      if (this.opts.checkPid && !this.isAlive(e.pid)) continue;
+      if (this.opts.checkPid && (!this.isAlive(e.pid) || !registryMatchesProcess(e, this.procStartMs))) continue;
       entries.push(e);
     }
     for (const file of [...this.cache.keys()]) if (!seen.has(file)) this.cache.delete(file);
