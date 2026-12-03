@@ -47,6 +47,31 @@ model: inherit
 Você é um agente camaleão.
 `;
 
+describe('regra de delegação (Modo Projeto nativo)', () => {
+  it('manda o model na chamada Agent e AGENT_ID + TASK_ID no prompt', () => {
+    expect(DELEGATION_BLOCK).toContain('subagent_type="frinus-specialist"');
+    expect(DELEGATION_BLOCK).toContain('model=<sonnet|opus|haiku>');
+    expect(DELEGATION_BLOCK).toContain('prompt="AGENT_ID: <uuid>\\nTASK_ID: <uuid>"');
+  });
+
+  it('diz que o brief vai na tarefa (input_data.brief), não no prompt', () => {
+    expect(DELEGATION_BLOCK).toMatch(/brief.*(na tarefa|input_data\.brief)/i);
+    expect(DELEGATION_BLOCK).toContain('input_data={"brief"');
+  });
+
+  it('trata a tarefa como obrigatória, com o bootstrap criando-a se faltar', () => {
+    expect(DELEGATION_BLOCK).toMatch(/TAREFA \(obrigatória\)/);
+    expect(DELEGATION_BLOCK).toContain('mode="worker"');
+    expect(DELEGATION_BLOCK).toMatch(/bootstrap cria a tarefa/);
+  });
+
+  it('continua proibindo general-purpose/claude/Explore', () => {
+    expect(DELEGATION_BLOCK).toContain('**Nunca** use `general-purpose`');
+    expect(DENY_REASON).toContain('frinus-specialist');
+    expect(DENY_REASON).toContain('model=<sonnet|opus|haiku>');
+  });
+});
+
 describe('patchFrinusMd', () => {
   it('insere o bloco depois da Regra de Boot, entre marcadores, sem tocar no frontmatter', () => {
     const out = patchFrinusMd(FRINUS_MD);
@@ -203,6 +228,17 @@ describe('script de hook (execução real)', () => {
       const out = runHook({ hook_event_name: 'PreToolUse', tool_input: { subagent_type: t } });
       expect(out.trim()).toBe('');
     }
+  });
+
+  it('NÃO bloqueia frinus-specialist sem TASK_ID (o bootstrap cria a tarefa)', () => {
+    // Modo Projeto nativo: a tarefa é obrigatória, mas quem a cria (quando falta)
+    // é o agent_bootstrap(mode="worker"); o hook nunca deve barrar por falta de TASK_ID.
+    const out = runHook({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Agent',
+      tool_input: { subagent_type: 'frinus-specialist', model: 'sonnet', prompt: 'AGENT_ID: abc' },
+    });
+    expect(out.trim()).toBe('');
   });
 
   it('SessionStart(compact) devolve o bloco + reorient com o agentId da conta', () => {
