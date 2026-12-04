@@ -10,6 +10,11 @@ do meio (0.**3**.0).
 
 ## [Não lançado]
 
+> As versões abaixo com número `0.x` são do Frinus Córtex (distribuição ao cliente). As `1.x` acima são do
+> Habblaud, o motor de base, e ficam aqui como histórico do fork.
+
+## [0.2.13] - 2026-12-04
+
 ### Corrigido
 
 - **`/voice` segurando o espaço no terminal do Córtex.** O Claude Code não recebe "soltei a tecla" de um terminal:
@@ -24,8 +29,8 @@ do meio (0.**3**.0).
   abas na mesma sessão, uma não solta a gravação da outra. Só entra em "segurando" com a repetição automática do
   sistema ligada (sem ela, o espaço segue como digitação normal).
 
-> As versões abaixo com número `0.x` são do Frinus Córtex (distribuição ao cliente). As `1.x` acima são do
-> Habblaud, o motor de base, e ficam aqui como histórico do fork.
+- **Versões dos plugins.** O `marketplace.json` e os três `plugin.json` dos mods tinham ficado em 0.2.11 na
+  release 0.2.12; agora acompanham a versão do pacote.
 
 ## [0.2.12] - 2026-12-03
 
