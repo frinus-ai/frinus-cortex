@@ -4,7 +4,7 @@
 //
 // Cobertura (o que o Claude Code costuma escrever): blocos ``` com linguagem, `código`, **negrito**, *itálico*,
 // títulos #, listas com marcador e numeradas (com aninhamento), citação >, linha horizontal, tabelas
-// (preservadas como texto pré-formatado) e links (viram texto; o endereço fica na dica).
+// GFM (cabeçalho, separador com alinhamento e corpo) e links (viram texto; o endereço fica na dica).
 
 export type MdInline =
   | { type: 'text'; text: string }
@@ -12,6 +12,8 @@ export type MdInline =
   | { type: 'strong'; children: MdInline[] }
   | { type: 'em'; children: MdInline[] }
   | { type: 'link'; text: string; href: string };
+
+export type MdAlign = 'left' | 'center' | 'right' | null;
 
 export interface MdListItem {
   /** Nível de aninhamento (0 = primeiro nível). */
@@ -28,7 +30,7 @@ export type MdBlock =
   | { type: 'code'; lang: string; text: string }
   | { type: 'list'; ordered: boolean; items: MdListItem[] }
   | { type: 'quote'; text: string }
-  | { type: 'table'; text: string }
+  | { type: 'table'; header: string[]; align: MdAlign[]; rows: string[][] }
   | { type: 'rule' };
 
 const MAX_DEPTH = 5;
@@ -38,20 +40,46 @@ const HEADING_RE = /^ {0,3}(#{1,6})(?:\s+(.*?))?\s*$/;
 const RULE_RE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const QUOTE_RE = /^ {0,3}>\s?(.*)$/;
 const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
-/** Linha separadora de tabela: | --- | :---: | (com ou sem as barras das pontas). */
-const TABLE_SEP_RE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$|^\s*\|\s*:?-+:?\s*\|\s*$/;
-
 function isFenceClose(line: string, fence: string): boolean {
   const m = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
   return !!m && m[1][0] === fence[0] && m[1].length >= fence.length;
 }
 
+/** Células de uma linha de tabela: divide nas barras sem escape; `\\|` vira `|` (também dentro de código). */
+export function splitTableRow(line: string): string[] {
+  let t = line.trim();
+  if (t.startsWith('|')) t = t.slice(1);
+  if (t.endsWith('|') && !t.endsWith('\\|')) t = t.slice(0, -1);
+  const cells: string[] = [];
+  let cur = '';
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === '\\' && t[i + 1] === '|') {
+      cur += '|';
+      i++;
+    } else if (t[i] === '|') {
+      cells.push(cur.trim());
+      cur = '';
+    } else cur += t[i];
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+const SEP_CELL_RE = /^:?-+:?$/;
+
+/** Alinhamentos da linha separadora (`|---|:---:|---:|`); null se a linha não for um separador. */
+function parseSeparator(line: string): MdAlign[] | null {
+  if (!line.includes('-')) return null;
+  const cells = splitTableRow(line);
+  if (!cells.every((c) => SEP_CELL_RE.test(c))) return null;
+  return cells.map((c) => (c.startsWith(':') ? (c.endsWith(':') ? 'center' : 'left') : c.endsWith(':') ? 'right' : null));
+}
+
+/** Tabela GFM válida em `i`: cabeçalho com `|` e separador logo abaixo com o mesmo número de colunas. */
 function isTableStart(lines: readonly string[], i: number): boolean {
-  const line = lines[i];
-  if (!line.includes('|')) return false;
-  if (i + 1 < lines.length && TABLE_SEP_RE.test(lines[i + 1])) return true;
-  // Sem separador: só conta como tabela se houver ao menos duas linhas seguidas começando com "|".
-  return line.trimStart().startsWith('|') && i + 1 < lines.length && lines[i + 1].trimStart().startsWith('|');
+  if (!lines[i].includes('|') || i + 1 >= lines.length) return false;
+  const align = parseSeparator(lines[i + 1]);
+  return !!align && align.length === splitTableRow(lines[i]).length;
 }
 
 /** Uma linha que interrompe um parágrafo (começa outro bloco). */
@@ -107,9 +135,17 @@ export function tokenizeBlocks(src: string): MdBlock[] {
     }
 
     if (isTableStart(lines, i)) {
-      const rows: string[] = [];
-      while (i < lines.length && !blank(lines[i]) && lines[i].includes('|')) rows.push(lines[i++]);
-      out.push({ type: 'table', text: rows.join('\n') });
+      const header = splitTableRow(line);
+      const align = parseSeparator(lines[i + 1]) ?? [];
+      i += 2;
+      const rows: string[][] = [];
+      // Corpo: até a linha em branco ou a primeira sem barra; linhas curtas/longas se ajustam ao cabeçalho.
+      while (i < lines.length && !blank(lines[i]) && lines[i].includes('|')) {
+        const cells = splitTableRow(lines[i++]).slice(0, header.length);
+        while (cells.length < header.length) cells.push('');
+        rows.push(cells);
+      }
+      out.push({ type: 'table', header, align, rows });
       continue;
     }
 
@@ -387,9 +423,22 @@ export function renderMarkdown(src: string): DocumentFragment {
         break;
       }
       case 'table': {
-        const pre = el('pre', 'ui-md__table');
-        pre.textContent = b.text;
-        frag.append(pre);
+        const wrap = el('div', 'ui-md__tablewrap');
+        const table = el('table', 'ui-md__table');
+        const fill = (row: HTMLTableRowElement, cells: readonly string[], tag: 'th' | 'td') => {
+          cells.forEach((text, c) => {
+            const cell = document.createElement(tag);
+            if (b.align[c]) cell.style.textAlign = b.align[c] as string;
+            appendInline(cell, tokenizeInline(text));
+            row.append(cell);
+          });
+        };
+        const head = table.createTHead().insertRow();
+        fill(head, b.header, 'th');
+        const body = table.createTBody();
+        for (const r of b.rows) fill(body.insertRow(), r, 'td');
+        wrap.append(table);
+        frag.append(wrap);
         break;
       }
       case 'rule':

@@ -1,6 +1,6 @@
 // A cena cede quadros ao terminal interativo (eco das teclas e /voice sem atraso quando o navegador está sem GPU).
 import { describe, expect, it } from 'vitest';
-import { sceneFrameGapMs } from './index';
+import { SCENE_MAX_FPS_GAP_MS, SCENE_REDUCED_GAP_MS, sceneFrameGapMs, shouldDraw } from './index';
 
 interface FakeTerm {
   max?: boolean;
@@ -31,4 +31,23 @@ describe('sceneFrameGapMs', () => {
   it('segurando o espaço (/voice hold): 4 quadros/s', () => expect(sceneFrameGapMs(fakeDoc({ focused: true, holding: true }))).toBe(250));
   it('segurando numa janela e o foco noutra: vale o maior intervalo', () => expect(sceneFrameGapMs(fakeDoc({ holding: true }, { focused: true }))).toBe(250));
   it('maximizado continua mandando, mesmo segurando o espaço', () => expect(sceneFrameGapMs(fakeDoc({ holding: true, max: true }))).toBe(500));
+});
+
+describe('shouldDraw (teto de q/s da cena)', () => {
+  const G = SCENE_MAX_FPS_GAP_MS;
+  it('primeiro quadro sempre desenha', () => expect(shouldDraw(1000, 0, false, G)).toBe(true));
+  it('aba oculta nunca desenha, nem com gesto', () => {
+    expect(shouldDraw(1000, 0, true, G)).toBe(false);
+    expect(shouldDraw(5000, 100, true, 0, true)).toBe(false);
+  });
+  it('quadro de 60 Hz logo após o último é pulado; o seguinte (33 ms) desenha', () => {
+    expect(shouldDraw(1016.7, 1000, false, G)).toBe(false);
+    expect(shouldDraw(1033.4, 1000, false, G)).toBe(true);
+  });
+  it('gesto recente ignora o teto', () => expect(shouldDraw(1016.7, 1000, false, G, true)).toBe(true));
+  it('gap 0 desenha todo quadro', () => expect(shouldDraw(1001, 1000, false, 0)).toBe(true));
+  it('movimento reduzido: ~10 q/s', () => {
+    expect(shouldDraw(1050, 1000, false, SCENE_REDUCED_GAP_MS)).toBe(false);
+    expect(shouldDraw(1100, 1000, false, SCENE_REDUCED_GAP_MS)).toBe(true);
+  });
 });
