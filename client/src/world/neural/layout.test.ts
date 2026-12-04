@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clusterCenter, hippocampus, orbit } from './layout';
+import { clusterCenter, fanSlots, gridOffsets, hippocampus, orbit, relaxCircles } from './layout';
 import { TILE } from '../constants';
 
 describe('layout da cena Cérebro', () => {
@@ -31,5 +31,32 @@ describe('layout da cena Cérebro', () => {
     expect(h.x).toBe((6 * 16 * TILE) / 2);
     // faixa do corredor (centro vertical do prédio)
     expect(h.y).toBe(14.5 * TILE);
+  });
+});
+
+describe('layout sem colisão: helpers puros', () => {
+  it('gridOffsets: espaçamento mínimo garantido para 1..9 sessões', () => {
+    for (let n = 1; n <= 9; n++) {
+      const g = gridOffsets(n, 120);
+      expect(g).toHaveLength(n);
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) expect(Math.hypot(g[i].x - g[j].x, g[i].y - g[j].y)).toBeGreaterThanOrEqual(120 - 1e-6);
+    }
+  });
+
+  it('fanSlots: vizinhos respeitam o gap e o leque aponta para a direção pedida', () => {
+    const o = { r0: 108, ringStep: 60, half: 0.75, gap: 62 };
+    const s = fanSlots(8, 0, o);
+    for (let i = 0; i < s.length; i++) for (let j = i + 1; j < s.length; j++) expect(Math.hypot(s[i].x - s[j].x, s[i].y - s[j].y)).toBeGreaterThanOrEqual(60);
+    expect(s.every((p) => p.x > 0)).toBe(true);
+  });
+
+  it('relaxCircles: separa círculos sobrepostos e é determinístico', () => {
+    const mk = () => [{ x: 0, y: 0, r: 20, w: 1 }, { x: 5, y: 0, r: 20, w: 1 }, { x: 0, y: 0, r: 20, w: 1 }];
+    const a = mk();
+    const b = mk();
+    relaxCircles(a, 40, 4);
+    relaxCircles(b, 40, 4);
+    expect(a).toEqual(b);
+    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) expect(Math.hypot(a[i].x - a[j].x, a[i].y - a[j].y)).toBeGreaterThanOrEqual(40);
   });
 });
