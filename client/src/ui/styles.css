@@ -12267,3 +12267,164 @@ select option:checked {
     z-index: 59;
   }
 }
+
+/* ---------------------------------------------------------------- última resposta (gaveta do agente) */
+
+/* Cartão grande: a última resposta do agente em markdown, o pedido que a originou e, na base, o que ele faz agora. */
+.ui-reply.has-reply {
+  padding: 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: 12px;
+  background: var(--ui-bg-soft);
+}
+
+.ui-reply__head {
+  align-items: center;
+  gap: 8px;
+}
+
+.ui-reply__head .ui-sec__title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ui-reply__time {
+  flex: none;
+  font: 500 11.5px/1 var(--font-ui);
+  color: var(--ui-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-reply__actions {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+}
+
+.ui-reply__req {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ui-muted);
+}
+
+.ui-reply__req-label {
+  flex: none;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 10.5px;
+  padding-top: 1px;
+}
+
+.ui-reply__req-text {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.ui-reply__body {
+  max-height: 45vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 2px 4px 2px 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  border-radius: 6px;
+}
+
+.ui-reply.is-expanded .ui-reply__body {
+  max-height: 80vh;
+}
+
+/* Fade no fim enquanto há mais texto abaixo (máscara: funciona nos temas claro e escuro). */
+.ui-reply__body.is-more {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+}
+
+.ui-reply__body .ui-md__table,
+.ui-reply__body .ui-md__pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ui-reply__status {
+  margin-top: 10px;
+}
+
+.ui-reply.has-reply .ui-reply__status {
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-line);
+}
+
+/* Spinner discreto no ícone do "Agora" enquanto o agente trabalha. */
+.ui-reply.is-working .ui-now__icon {
+  position: relative;
+}
+
+.ui-reply.is-working .ui-now__icon::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 11px;
+  border: 2px solid transparent;
+  border-top-color: var(--ui-accent);
+  animation: ui-reply-spin 1s linear infinite;
+}
+
+@keyframes ui-reply-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-reply.is-working .ui-now__icon::after {
+    animation: none;
+    border-color: var(--ui-accent);
+    opacity: 0.5;
+  }
+}
+
+/* Contribuição recolhida: uma linha de chips que abre os cartões. */
+.ui-contrib__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  background: var(--ui-bg-soft);
+  color: var(--ui-text);
+  font: 500 12.5px/1.2 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ui-contrib__toggle:hover {
+  border-color: color-mix(in srgb, #6c3fc4 40%, var(--ui-line));
+}
+
+.ui-contrib__more {
+  flex: none;
+  font-size: 11px;
+  color: var(--ui-accent);
+}
+
+.ui-contrib.is-open .ui-contrib__more::after {
+  content: ' ▴';
+}
+
+.ui-contrib:not(.is-open) .ui-contrib__more::after {
+  content: ' ▾';
+}

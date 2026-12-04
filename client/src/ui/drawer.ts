@@ -45,6 +45,7 @@ import { accountChipLabel, accountProvider, CODEX_LIVE_HINT, codexApprovalLabel,
 import { ptyControllable } from './ptyapi';
 import { createAgentRow, updateAgentRow } from './rows';
 import { ContributionSection } from './contribution';
+import { LastReplyFeed, ReplyCard } from './lastreply';
 import { TERMINAL_UNAVAILABLE_HINT, type TerminalControl } from './terminal';
 import { Movable } from './movable';
 import type { PtyControl } from './pty';
@@ -241,6 +242,9 @@ class AgentView {
   private actTime: HTMLElement;
   private actDetails: HTMLDetailsElement;
   private actDetail: HTMLElement;
+  /** Cartão "Última resposta" (no lugar do "Agora" quando há resposta) e o stream que o alimenta. */
+  private reply: ReplyCard;
+  private replyFeed: LastReplyFeed;
   /** Mandar mensagem ao agente principal pelo Habblaud (plugin habblaud-mensagens). */
   private composer: MessageComposer;
   private msgSec: ReturnType<typeof section>;
@@ -351,7 +355,9 @@ class AgentView {
     this.actTime = h('span', { class: 'ui-now__time' });
     this.actDetail = h('pre', { class: 'ui-mono' });
     this.actDetails = h('details', { class: 'ui-now__details' }, h('summary', { text: tr('Detalhes') }), this.actDetail);
-    const nowSec = section(tr('Agora'), h('div', { class: 'ui-now' }, this.actIcon, h('div', { class: 'ui-now__body' }, this.actText, this.actTime)), this.actDetails);
+    const nowStatus = h('div', { class: 'ui-now__wrap' }, h('div', { class: 'ui-now' }, this.actIcon, h('div', { class: 'ui-now__body' }, this.actText, this.actTime)), this.actDetails);
+    this.reply = new ReplyCard(nowStatus, copyButton);
+    this.replyFeed = new LastReplyFeed(() => ctx.invalidate());
     this.composer = new MessageComposer(ctx, 'drawer');
     this.msgSec = section(tr('Mandar mensagem'), this.composer.el);
     // No celular a caixa fica presa no rodapé da gaveta enquanto a conversa rola (styles.css, .ui-sec--msg).
@@ -413,7 +419,7 @@ class AgentView {
       this.perm.el,
       this.shellBox,
       this.shellsSec.el,
-      nowSec.el,
+      this.reply.el,
       this.msgSec.el,
       this.contribution.el,
       this.tasksSec.el,
@@ -433,6 +439,11 @@ class AgentView {
     return this.id;
   }
 
+  /** A gaveta saiu do agente (fechou ou foi para uma sala): solta o stream da conversa. */
+  suspend(): void {
+    this.replyFeed.close();
+  }
+
   open(id: string): void {
     if (this.id === id) return;
     this.character.open(id);
@@ -444,6 +455,7 @@ class AgentView {
     this.tasks.clear();
     this.team.clear();
     this.shells.clear();
+    this.replyFeed.close();
     this.actDetails.open = false;
     this.loadHistory();
   }
@@ -604,6 +616,11 @@ class AgentView {
     const detail = act?.detail ?? '';
     setHidden(this.actDetails, !detail);
     setText(this.actDetail, detail);
+
+    // Última resposta: o stream da conversa só fica aberto com a gaveta aberta neste agente e com acesso ao terminal.
+    const replyOn = !!live && !this.ctx.store.replaying && !this.ctx.store.mock && access().terminal && (this.ctx.terminals ? this.ctx.terminals.available : !!this.ctx.store.snapshot?.meta.terminal);
+    this.replyFeed.sync(this.id, replyOn);
+    this.reply.render({ turn: replyOn ? this.replyFeed.turn : null, working: !!live && (a.status === 'working' || !!wait), now });
 
     // Mandar mensagem: só para principais presentes (com o recurso ligado e a página local; sem o plugin, a dica).
     setHidden(this.msgSec.el, this.composer.render(live, this.id) === 'off');
@@ -990,7 +1007,10 @@ export class Drawer implements UiComponent {
     const mode = sel?.type ?? null;
     if (mode !== this.mode) {
       // Gaveta fechada ou fora do agente: o editor fecha, e ao reabrir começa do estado atual do agente.
-      if (this.mode === 'agent') this.agentView.character.close();
+      if (this.mode === 'agent') {
+        this.agentView.character.close();
+        this.agentView.suspend();
+      }
       this.mode = mode;
       this.body.replaceChildren(...(mode === 'agent' ? [this.agentView.el] : mode === 'room' ? [this.roomView.el] : []));
       this.body.scrollTop = 0;
