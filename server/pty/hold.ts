@@ -14,7 +14,7 @@
 //   - REPEAT_MS = 33: ~30/s, o mesmo ritmo da repetição do sistema (GNOME: 30 ms). Fica 3,6x abaixo do Ot=120 da
 //     ativação e 6x abaixo do q=200 da soltura; o jitter do Node medido na v0.2.8 foi de no máximo 42 ms.
 //   - START_DELAY_MS = 0: o cliente só manda hold-start quando o próprio sistema já confirmou a tecla segurada (1ª
-//     repetição, ~500 ms depois do toque) ou depois do limiar dele sem repetição. Esperar mais aqui só atrasaria a
+//     repetição, ~500 ms depois do toque); não há gatilho por tempo. Esperar mais aqui só atrasaria a
 //     gravação. O X=600 não se aplica: ele conta a partir do INÍCIO da gravação, que só acontece depois do 5º espaço
 //     seguido (~132 ms após o hold-start), e daí em diante os espaços continuam a cada 33 ms.
 //   - STALE_MS = 1500: sem batimento por 1,5 s, para sozinho. O batimento (a cada 250 ms) é um timer do próprio
