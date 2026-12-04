@@ -5425,7 +5425,7 @@ button.ui-term__think:hover,
 
 /* Blocos de código e tabelas rolam por dentro (a página nunca ganha rolagem horizontal). */
 .ui-md__pre,
-.ui-md__table {
+.ui-md__tablewrap {
   margin: 0;
   overflow-x: auto;
   white-space: pre;
@@ -5444,8 +5444,35 @@ button.ui-term__think:hover,
   padding-top: 18px;
 }
 
-.ui-md__table {
+.ui-md__tablewrap {
   color: #c9d1e2;
+  white-space: normal;
+  margin: 4px 0;
+}
+
+.ui-md__table {
+  border-collapse: collapse;
+  font: inherit;
+  min-width: 100%;
+}
+
+.ui-md__table th,
+.ui-md__table td {
+  padding: 3px 10px;
+  border: 1px solid var(--ui-line);
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+}
+
+.ui-md__table th {
+  background: var(--ui-bg-hover);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ui-md__table tbody tr:nth-child(even) td {
+  background: var(--ui-bg-soft);
 }
 
 .ui-md__list {
@@ -12349,7 +12376,7 @@ select option:checked {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
 }
 
-.ui-reply__body .ui-md__table,
+.ui-reply__body .ui-md__tablewrap,
 .ui-reply__body .ui-md__pre {
   max-width: 100%;
   overflow-x: auto;

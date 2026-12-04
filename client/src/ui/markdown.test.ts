@@ -83,13 +83,37 @@ describe('tokenizeBlocks', () => {
     ]);
   });
 
-  it('tabelas ficam como texto pré-formatado (linhas originais)', () => {
-    const table = '| Arquivo | Linhas |\n|---|---:|\n| a.ts | 10 |';
+  it('tabela GFM simples: cabeçalho, alinhamento e corpo', () => {
+    const table = '| Arquivo | Linhas | Nota |\n|---|---:|:---:|\n| a.ts | 10 | ok |\n| b.ts | 2 |';
     expect(tokenizeBlocks(`Resumo:\n${table}\n\nfim`)).toEqual<MdBlock[]>([
       { type: 'paragraph', text: 'Resumo:' },
-      { type: 'table', text: table },
+      {
+        type: 'table',
+        header: ['Arquivo', 'Linhas', 'Nota'],
+        align: [null, 'right', 'center'],
+        rows: [
+          ['a.ts', '10', 'ok'],
+          ['b.ts', '2', ''],
+        ],
+      },
       { type: 'paragraph', text: 'fim' },
     ]);
+  });
+
+  it('tabela sem barras nas pontas e alinhamento à esquerda', () => {
+    expect(tokenizeBlocks('a | b\n:--- | ---\n1 | 2')).toEqual<MdBlock[]>([
+      { type: 'table', header: ['a', 'b'], align: ['left', null], rows: [['1', '2']] },
+    ]);
+  });
+
+  it('pipe escapado fica dentro da célula', () => {
+    const [t] = tokenizeBlocks('| a | b |\n|---|---|\n| x \\| y | `p\\|q` |');
+    expect(t).toMatchObject({ type: 'table', rows: [['x | y', '`p|q`']] });
+  });
+
+  it('tabela malformada (sem separador ou colunas diferentes) cai em parágrafo', () => {
+    expect(tokenizeBlocks('| a | b |\n| 1 | 2 |')).toEqual<MdBlock[]>([{ type: 'paragraph', text: '| a | b |\n| 1 | 2 |' }]);
+    expect(tokenizeBlocks('| a | b |\n|---|\n| 1 | 2 |')).toEqual<MdBlock[]>([{ type: 'paragraph', text: '| a | b |\n|---|\n| 1 | 2 |' }]);
   });
 
   it('barra solta num parágrafo não vira tabela', () => {

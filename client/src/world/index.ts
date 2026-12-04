@@ -69,6 +69,22 @@ export function sceneFrameGapMs(doc: Pick<Document, 'querySelectorAll' | 'active
   return gap;
 }
 
+/** Teto de quadros da cena: ~30 q/s (a tolerância evita perder um quadro de 60 Hz por jitter) e ~10 q/s com movimento reduzido. */
+export const SCENE_MAX_FPS_GAP_MS = 30;
+export const SCENE_REDUCED_GAP_MS = 90;
+/** Depois de um gesto (arrastar, zoom, mouse sobre a cena), a cena volta a 60 q/s por este tempo. */
+export const SCENE_INPUT_BOOST_MS = 250;
+
+/**
+ * Limitador puro do laço da cena: desenha neste quadro? Aba oculta nunca desenha; `gapMs` (teto de q/s, já somado ao
+ * recuo do terminal) vale só sem gesto recente (`urgent`); o primeiro quadro (last = 0) sempre desenha.
+ */
+export function shouldDraw(now: number, last: number, hidden: boolean, gapMs: number, urgent = false): boolean {
+  if (hidden) return false;
+  if (!last || urgent || gapMs <= 0) return true;
+  return now - last >= gapMs;
+}
+
 export function createWorld(canvas: HTMLCanvasElement, store: OfficeStore, o: CreateWorldOptions = {}): WorldApi & { debug: WorldDebug; visit: VisitWorld } {
   let options: WorldOptions = { ...DEFAULT_WORLD_OPTIONS };
   const visitMode = !!o.visit;
@@ -93,6 +109,9 @@ export function createWorld(canvas: HTMLCanvasElement, store: OfficeStore, o: Cr
   let raf = 0;
   let lastTs = 0;
   let hiddenAt = 0;
+  /** Último gesto do usuário na cena (performance.now): libera o teto de q/s por SCENE_INPUT_BOOST_MS. */
+  let inputAt = -Infinity;
+  const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
   /** Escritório fora da tela (cidade aberta): sem laço de desenho nem teclado da câmera. */
   let suspended = false;
   let suspendedAt = 0;
@@ -250,10 +269,12 @@ export function createWorld(canvas: HTMLCanvasElement, store: OfficeStore, o: Cr
       } else if (hit?.type === 'room') focusRoom(hit.id);
     },
     hover: (sx, sy, inside) => {
+      inputAt = performance.now();
       mouse = inside ? { x: sx, y: sy } : null;
       if (!inside) setHover(null);
     },
     interact: () => {
+      inputAt = performance.now();
       userMoved = true;
       camera.follow = null;
       camera.stop();
@@ -294,8 +315,11 @@ export function createWorld(canvas: HTMLCanvasElement, store: OfficeStore, o: Cr
   const loop = (ts: number) => {
     raf = requestAnimationFrame(loop);
     // Terminal por cima: a cena cede o navegador (ver sceneFrameGapMs).
-    const gap = sceneFrameGapMs(document);
-    if (gap && lastTs && ts - lastTs < gap) return;
+    const termGap = sceneFrameGapMs(document);
+    const urgent = ts - inputAt < SCENE_INPUT_BOOST_MS || (visitMode && !!(sim.visitorIntent.dx || sim.visitorIntent.dy));
+    const capGap = reducedMotion?.matches ? SCENE_REDUCED_GAP_MS : SCENE_MAX_FPS_GAP_MS;
+    const gap = Math.max(termGap, urgent ? 0 : capGap);
+    if (!shouldDraw(ts, lastTs, document.hidden, gap)) return;
     const real = Date.now();
     const realDt = lastTs ? Math.min(Math.max(0.1, gap / 1000), Math.max(0, (ts - lastTs) / 1000)) : 1 / 60;
     lastTs = ts;
@@ -351,12 +375,16 @@ export function createWorld(canvas: HTMLCanvasElement, store: OfficeStore, o: Cr
   const onVisibility = () => {
     if (suspended) return;
     if (document.hidden) {
+      // Aba oculta: para o laço de vez (nada de desenho nem trabalho acumulado); volta em visível.
+      cancelAnimationFrame(raf);
+      raf = 0;
       hiddenAt = Date.now();
       return;
     }
     lastTs = 0;
     if (hiddenAt && Date.now() - hiddenAt > 5000) sim.fastForward(playback ? worldNow : Date.now());
     hiddenAt = 0;
+    if (!raf) raf = requestAnimationFrame(loop);
   };
 
   // Botão direito numa sala (ou num agente dentro dela): a UI oferece renomear a sala.
@@ -381,7 +409,7 @@ export function createWorld(canvas: HTMLCanvasElement, store: OfficeStore, o: Cr
   window.addEventListener('resize', resize);
   document.addEventListener('visibilitychange', onVisibility);
   resize();
-  raf = requestAnimationFrame(loop);
+  if (!document.hidden) raf = requestAnimationFrame(loop);
 
   // ------------------------------------------------------------------ depuração
 
@@ -488,7 +516,8 @@ export function createWorld(canvas: HTMLCanvasElement, store: OfficeStore, o: Cr
       if (suspendedAt && Date.now() - suspendedAt > 5000) sim.fastForward(playback ? worldNow : Date.now());
       suspendedAt = 0;
       hiddenAt = 0;
-      raf = requestAnimationFrame(loop);
+      cancelAnimationFrame(raf);
+      raf = document.hidden ? 0 : requestAnimationFrame(loop);
     },
     destroy: () => {
       cancelAnimationFrame(raf);
