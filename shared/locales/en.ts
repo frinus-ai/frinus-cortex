@@ -3369,4 +3369,14 @@ export const EN: Readonly<Record<string, string>> = {
   "Fixar como pasta padrão: {0}": "Set as default folder: {0}",
   "Pasta padrão desta conta removida.": "Default folder for this account removed.",
   "Pasta padrão desta conta fixada.": "Default folder for this account set.",
+
+  // client/src/ui/lastreply.ts
+  "Última resposta": "Latest reply",
+  "Resposta anterior": "Previous reply",
+  "Resposta parcial": "Partial reply",
+  "Copiar a resposta": "Copy the reply",
+  "Expandir a resposta": "Expand the reply",
+  "Recolher a resposta": "Collapse the reply",
+  "Recolher a contribuição": "Collapse contribution",
+  "Ver a contribuição por extenso": "Show contribution in full",
 };
