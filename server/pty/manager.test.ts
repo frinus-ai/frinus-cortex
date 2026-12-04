@@ -393,3 +393,80 @@ describe('PtyManager: modo de permissão', () => {
     expect(s.spawned).toEqual([]);
   });
 });
+
+describe('PtyManager: espaço segurado (/voice em modo hold)', () => {
+  function withProc() {
+    let proc: FakeProc | undefined;
+    const s = setup({ spawn: () => (proc = new FakeProc(31)) });
+    const info = s.manager.create({ cwd: tmpdir() });
+    return { ...s, id: info.id, proc: proc! };
+  }
+
+  it('hold:start repete o espaço no pty; hold:end para e não deixa timer', () => {
+    vi.useFakeTimers();
+    try {
+      const s = withProc();
+      s.manager.hold(s.id, 'start');
+      vi.advanceTimersByTime(200);
+      s.manager.hold(s.id, 'alive');
+      expect(s.manager.holding(s.id)).toBe(true);
+      s.manager.hold(s.id, 'end');
+      expect(s.manager.holding(s.id)).toBe(false);
+      expect(s.proc.written.length).toBeGreaterThanOrEqual(6);
+      expect(s.proc.written.every((w) => w === ' ')).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('para quando o pty sai, e quando outra tecla chega', () => {
+    vi.useFakeTimers();
+    try {
+      const s = withProc();
+      s.manager.hold(s.id, 'start');
+      s.manager.input(s.id, 'x');
+      expect(s.manager.holding(s.id)).toBe(false);
+      s.manager.hold(s.id, 'start');
+      s.proc.kill(); // onExit
+      expect(s.manager.holding(s.id)).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(() => s.manager.hold(s.id, 'start')).toThrow(/encerrado/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('watchdog por sessão: sem batimento, para sozinho; alive/end sem hold não criam nada', () => {
+    vi.useFakeTimers();
+    try {
+      const s = withProc();
+      s.manager.hold(s.id, 'alive');
+      s.manager.hold(s.id, 'end');
+      expect(vi.getTimerCount()).toBe(0);
+      s.manager.hold(s.id, 'start');
+      vi.advanceTimersByTime(1_700);
+      expect(s.manager.holding(s.id)).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stopAll limpa as repetições de todos os terminais', () => {
+    vi.useFakeTimers();
+    try {
+      const s = withProc();
+      s.manager.hold(s.id, 'start');
+      s.manager.stopAll();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('hold em terminal desconhecido: 404', () => {
+    const s = setup();
+    expect(() => s.manager.hold('nada', 'start')).toThrow(PtyError);
+  });
+});

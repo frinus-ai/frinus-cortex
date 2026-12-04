@@ -5,10 +5,10 @@ const tick = (): Promise<void> => new Promise((ok) => setTimeout(ok, 0));
 
 class FakeSocket implements InputSocket {
   readyState = 0; // CONNECTING
-  sent: string[] = [];
+  sent: (string | Uint8Array)[] = [];
   closed = false;
   private listeners: Record<'open' | 'close' | 'error', (() => void)[]> = { open: [], close: [], error: [] };
-  send(data: string): void {
+  send(data: string | Uint8Array): void {
     if (this.readyState !== 1) throw new Error('socket não aberto');
     this.sent.push(data);
   }
@@ -162,6 +162,34 @@ describe('PtyInput', () => {
     h.input.send('x');
     await tick();
     expect(h.sockets[0].sent).toEqual([]);
+    expect(h.posts).toEqual([]);
+  });
+
+  it('hold(): controle do espaço segurado vai em frame BINÁRIO, separado das teclas (texto)', async () => {
+    const h = make();
+    h.input.attach('p1');
+    expect(h.input.hold('start')).toBe(false); // conectando: sem canal de controle
+    h.sockets[0].open();
+    h.input.send(' ');
+    expect(h.input.hold('start')).toBe(true);
+    expect(h.input.hold('alive')).toBe(true);
+    expect(h.input.hold('end')).toBe(true);
+    const sent = h.sockets[0].sent;
+    expect(sent[0]).toBe(' ');
+    const ctl = sent.slice(1).map((d) => {
+      expect(d).toBeInstanceOf(Uint8Array);
+      return new TextDecoder().decode(d as Uint8Array);
+    });
+    expect(ctl).toEqual(['hold:start', 'hold:alive', 'hold:end']);
+  });
+
+  it('hold() no POST (WebSocket caiu) devolve false e não manda nada pelo POST', async () => {
+    const h = make();
+    h.input.attach('p1');
+    h.sockets[0].open();
+    h.sockets[0].drop();
+    expect(h.input.hold('start')).toBe(false);
+    await tick();
     expect(h.posts).toEqual([]);
   });
 });

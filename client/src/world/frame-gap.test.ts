@@ -5,6 +5,7 @@ import { sceneFrameGapMs } from './index';
 interface FakeTerm {
   max?: boolean;
   focused?: boolean;
+  holding?: boolean;
 }
 
 function fakeDoc(...terms: FakeTerm[]) {
@@ -12,6 +13,7 @@ function fakeDoc(...terms: FakeTerm[]) {
   const els = terms.map((t) => ({
     classList: { contains: (c: string) => c === 'is-max' && !!t.max },
     contains: (n: unknown) => !!t.focused && n === focusInside,
+    querySelector: (sel: string) => (sel === '.is-holding' && t.holding ? {} : null),
   }));
   return {
     querySelectorAll: () => els,
@@ -26,4 +28,7 @@ describe('sceneFrameGapMs', () => {
   it('terminal maximizado cobre a cena: 2 quadros/s', () => expect(sceneFrameGapMs(fakeDoc({ max: true }))).toBe(500));
   it('várias janelas: digitando na segunda conta', () => expect(sceneFrameGapMs(fakeDoc({}, { focused: true }))).toBe(66));
   it('várias janelas: uma maximizada basta, mesmo com o foco noutra', () => expect(sceneFrameGapMs(fakeDoc({ focused: true }, { max: true }))).toBe(500));
+  it('segurando o espaço (/voice hold): 4 quadros/s', () => expect(sceneFrameGapMs(fakeDoc({ focused: true, holding: true }))).toBe(250));
+  it('segurando numa janela e o foco noutra: vale o maior intervalo', () => expect(sceneFrameGapMs(fakeDoc({ holding: true }, { focused: true }))).toBe(250));
+  it('maximizado continua mandando, mesmo segurando o espaço', () => expect(sceneFrameGapMs(fakeDoc({ holding: true, max: true }))).toBe(500));
 });

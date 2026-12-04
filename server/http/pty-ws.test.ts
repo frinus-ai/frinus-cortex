@@ -40,6 +40,20 @@ function clientFrame(opcode: number, payload: Buffer, fin = true): Buffer {
 const textFrame = (s: string, fin = true, opcode = 0x1): Buffer => clientFrame(opcode, Buffer.from(s, 'utf8'), fin);
 
 describe('WsFrameDecoder', () => {
+  it('marca frames binários (controle) e deixa texto sem a marca (teclas)', () => {
+    const d = new WsFrameDecoder();
+    expect(d.push(Buffer.concat([textFrame(' '), clientFrame(0x2, Buffer.from('hold:start'))]))).toEqual([
+      { type: 'message', data: ' ' },
+      { type: 'message', data: 'hold:start', binary: true },
+    ]);
+  });
+
+  it('binário fragmentado continua binário ao juntar', () => {
+    const d = new WsFrameDecoder();
+    expect(d.push(Buffer.concat([clientFrame(0x2, Buffer.from('hold:'), false), clientFrame(0x0, Buffer.from('end'))]))).toEqual([{ type: 'message', data: 'hold:end', binary: true }]);
+    expect(d.push(textFrame('x'))).toEqual([{ type: 'message', data: 'x' }]);
+  });
+
   it('decodifica uma mensagem de texto mascarada', () => {
     const d = new WsFrameDecoder();
     expect(d.push(textFrame('hello'))).toEqual([{ type: 'message', data: 'hello' }]);
@@ -134,6 +148,7 @@ interface Env {
   server: http.Server;
   port: number;
   proc: FakeProc;
+  manager: PtyManager;
   ptyId: string;
   dir: string;
   closeAll: () => void;
@@ -161,7 +176,7 @@ async function startServer(): Promise<Env> {
   server.on('upgrade', ptyWs.upgrade);
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   const port = (server.address() as AddressInfo).port;
-  return { server, port, proc: proc!, ptyId: info.id, dir, closeAll: ptyWs.closeAll };
+  return { server, port, proc: proc!, manager, ptyId: info.id, dir, closeAll: ptyWs.closeAll };
 }
 
 /** Abre o socket, faz o handshake e devolve {socket, status}. status 101 = virou WebSocket. */
@@ -246,5 +261,46 @@ describe('createPtyWsUpgrade (integração)', () => {
       new Promise<string>((ok) => setTimeout(() => ok('ignored'), 200)),
     ]);
     expect(result).toBe('ignored');
+  });
+
+  it('controle de espaço segurado (binário) nunca vira tecla e faz o servidor repetir o espaço até o hold:end', async () => {
+    const { socket } = await handshake(env.port, `/api/pty/${env.ptyId}/ws`, {});
+    socket.setNoDelay(true); // como o navegador: frames pequenos sem esperar o ACK
+    const ctl = (k: string) => socket.write(clientFrame(0x2, Buffer.from(`hold:${k}`)));
+    socket.write(textFrame(' ')); // o toque vai normal, como texto
+    ctl('start');
+    await new Promise((ok) => setTimeout(ok, 300));
+    expect(env.manager.holding(env.ptyId)).toBe(true);
+    ctl('end');
+    await new Promise((ok) => setTimeout(ok, 60));
+    expect(env.manager.holding(env.ptyId)).toBe(false);
+    const written = env.proc.written;
+    expect(written.every((w) => w === ' ')).toBe(true); // nada de "hold:start" digitado
+    expect(written.length).toBeGreaterThanOrEqual(1 + 5); // toque + ao menos os 5 seguidos que o Claude exige para gravar
+    const after = written.length;
+    await new Promise((ok) => setTimeout(ok, 100));
+    expect(env.proc.written.length).toBe(after); // parou mesmo
+    socket.destroy();
+  });
+
+  it('controle desconhecido é ignorado sem derrubar a conexão', async () => {
+    const { socket } = await handshake(env.port, `/api/pty/${env.ptyId}/ws`, {});
+    socket.write(clientFrame(0x2, Buffer.from('hold:voar')));
+    socket.write(clientFrame(0x2, Buffer.from('outra-coisa')));
+    socket.write(textFrame('a'));
+    await new Promise((ok) => setTimeout(ok, 80));
+    expect(env.proc.written).toEqual(['a']);
+    expect(env.manager.holding(env.ptyId)).toBe(false);
+    socket.destroy();
+  });
+
+  it('a conexão caiu segurando o espaço: o servidor solta na hora (sem espaço preso)', async () => {
+    const { socket } = await handshake(env.port, `/api/pty/${env.ptyId}/ws`, {});
+    socket.write(clientFrame(0x2, Buffer.from('hold:start')));
+    await new Promise((ok) => setTimeout(ok, 80));
+    expect(env.manager.holding(env.ptyId)).toBe(true);
+    socket.destroy();
+    await new Promise((ok) => setTimeout(ok, 60));
+    expect(env.manager.holding(env.ptyId)).toBe(false);
   });
 });

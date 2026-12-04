@@ -6,6 +6,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { postPty } from './ptyapi';
 import { PtyInput } from './ptyinput';
+import { SpaceHold } from './spacehold';
 import { formatPathForInsert, hasAttachment, resolveAttachment } from './attach';
 import { copyText } from './dom';
 import { tr } from '../../../shared/i18n';
@@ -21,6 +22,17 @@ export class PtyPane {
   private exited = false;
   /** Canal de entrada: WebSocket de baixa latência (uma mensagem por tecla), com POST /input de reserva. */
   private readonly input = new PtyInput();
+  /**
+   * Espaço segurado (/voice em modo hold): o navegador só avisa segurou/soltou e o servidor repete o espaço no
+   * ritmo certo (ver ui/spacehold.ts e server/pty/hold.ts). A classe is-holding faz a cena ceder quadros.
+   */
+  private readonly spaceHold = new SpaceHold({
+    send: (kind) => (this.id && !this.exited ? this.input.hold(kind) : false),
+    onChange: (holding) => this.el.classList.toggle('is-holding', holding),
+  });
+  private readonly onVisibility = (): void => {
+    if (document.visibilityState !== 'visible') this.spaceHold.end();
+  };
   private resizeTimer: ReturnType<typeof setTimeout> | null = null;
   private ro: ResizeObserver;
   /** Camada de aviso de arrastar/colar (solte para anexar; erro de recent://). */
@@ -44,6 +56,8 @@ export class PtyPane {
     this.fit = new FitAddon();
     this.term.loadAddon(this.fit);
     this.term.open(this.el);
+    // Perdeu o foco com o espaço segurado: o keyup não vai chegar aqui, então solta já.
+    this.term.textarea?.addEventListener('blur', () => this.spaceHold.end());
     this.term.onData((d) => this.send(d));
     // Copiar: o xterm não copia sozinho (Ctrl+C vira ^C e o menu do botão direito não enxerga a seleção).
     // Ctrl+Shift+C (ou Cmd+C) copia a seleção; Ctrl+C copia se houver seleção, senão segue como ^C;
@@ -88,6 +102,11 @@ export class PtyPane {
   // ---------------------------------------------------------------- copiar/colar texto
 
   private onKey(e: KeyboardEvent): boolean {
+    if (this.spaceHold.onKey(e) === 'swallow') {
+      // Repetição do espaço segurado: quem repete é o servidor. Cancelar o padrão evita keypress/input duplicando.
+      e.preventDefault();
+      return false;
+    }
     if (e.type !== 'keydown') return true;
     const key = e.key.toLowerCase();
     const mod = e.ctrlKey || e.metaKey;
@@ -222,6 +241,7 @@ export class PtyPane {
     this.exited = false;
     this.term.reset();
     this.input.attach(id);
+    document.addEventListener('visibilitychange', this.onVisibility);
     const es = new EventSource(`/api/pty/${encodeURIComponent(id)}/stream`);
     this.es = es;
     es.addEventListener('reset', (e) => {
@@ -240,12 +260,16 @@ export class PtyPane {
       }
       this.term.write(`\r\n\x1b[2m[${code ? tr('Claude Code encerrado (código {0})', [code]) : tr('Claude Code encerrado')}]\x1b[0m\r\n`);
       es.close();
+      this.spaceHold.end();
       this.input.close();
       this.onExit();
     });
   }
 
   detach(): void {
+    // Antes de fechar o canal: o hold-end ainda vai pelo WebSocket (o servidor também solta quando ele fecha).
+    this.spaceHold.end();
+    document.removeEventListener('visibilitychange', this.onVisibility);
     this.es?.close();
     this.es = null;
     this.id = null;

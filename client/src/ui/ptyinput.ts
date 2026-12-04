@@ -3,14 +3,26 @@
 // /voice, que chegava como vários espaços colados). O caminho rápido é um WebSocket (server/http/pty-ws.ts): uma
 // mensagem por tecla, na ordem. Se o WebSocket não abrir ou cair, volta ao POST /input (e tenta reabrir em segundo
 // plano). A saída continua vindo pelo SSE (ui/ptypane.ts).
+//
+// Espaço segurado (/voice em modo hold): hold() manda mensagens de controle em frame BINÁRIO ("hold:start",
+// "hold:alive", "hold:end"; ver server/http/pty-ws.ts e server/pty/hold.ts) e o servidor gera as repetições do espaço.
+// Só existe no WebSocket: sem ele, hold() devolve false e o terminal segue repassando as repetições do navegador.
 import { postPty } from './ptyapi';
+
+export type HoldKind = 'start' | 'alive' | 'end';
+const HOLD_FRAMES: Record<HoldKind, Uint8Array> = {
+  start: new TextEncoder().encode('hold:start'),
+  alive: new TextEncoder().encode('hold:alive'),
+  end: new TextEncoder().encode('hold:end'),
+};
 
 const WS_OPEN = 1;
 
 /** O mínimo que usamos de um WebSocket (injetável nos testes, que rodam sem DOM). */
 export interface InputSocket {
   readonly readyState: number;
-  send(data: string): void;
+  /** Texto = teclas; binário = controle (espaço segurado, ver hold()). */
+  send(data: string | Uint8Array): void;
   close(): void;
   addEventListener(type: 'open' | 'close' | 'error', listener: () => void): void;
 }
@@ -94,6 +106,23 @@ export class PtyInput {
       return;
     }
     this.enqueuePost(data);
+  }
+
+  /**
+   * Controle do espaço segurado. true = foi pelo WebSocket aberto; false = sem canal de controle agora (POST ou
+   * conectando): quem chamou não deve engolir as repetições do navegador.
+   */
+  hold(kind: HoldKind): boolean {
+    if (this.closed || !this.id || this.mode !== 'ws') return false;
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WS_OPEN) return false;
+    try {
+      ws.send(HOLD_FRAMES[kind]);
+      return true;
+    } catch {
+      this.onDown(ws);
+      return false;
+    }
   }
 
   /** Encerra o canal: fecha o WebSocket e para de reconectar. */

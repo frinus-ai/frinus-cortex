@@ -17,6 +17,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { PtyError, type PtyManager } from '../pty/manager';
+import { parseHoldKind } from '../pty/hold';
 import { ptyRequestProblem } from './pty';
 import { errMsg, log } from '../log';
 import { tr } from '../../shared/i18n';
@@ -27,12 +28,19 @@ const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const WS_ROUTE = /^\/api\/pty\/([^/]+)\/ws$/;
 /** Teto por mensagem: acima disto a conexão é fechada (input() do manager ainda recusa acima de 64 KB). */
 const MAX_MESSAGE_BYTES = 256 * 1024;
+/**
+ * Mensagens de controle do espaço segurado (/voice em modo hold; ver pty/hold.ts). Vão em frame BINÁRIO, para nunca
+ * se confundirem com digitação (que é sempre texto): "hold:start" | "hold:alive" | "hold:end".
+ */
+export const HOLD_CONTROL = 'hold:';
 
 // ---------------------------------------------------------------- frames (RFC 6455)
 
 export interface WsMessageEvent {
   type: 'message';
   data: string;
+  /** Frame binário (opcode 0x2). Texto = teclas; binário = mensagem de controle (ver HOLD_CONTROL). */
+  binary?: boolean;
 }
 export interface WsPingEvent {
   type: 'ping';
@@ -64,6 +72,7 @@ export class WsFrameDecoder {
   private fragments: Buffer[] = [];
   private fragmentBytes = 0;
   private inFragment = false;
+  private fragmentBinary = false;
   private failed = false;
 
   constructor(private readonly maxMessageBytes = MAX_MESSAGE_BYTES) {}
@@ -134,8 +143,9 @@ export class WsFrameDecoder {
     }
     if (opcode === 0x1 || opcode === 0x2) {
       if (this.inFragment) return this.fail(1002, 'new data frame during fragment');
-      if (fin) return [{ type: 'message', data: payload.toString('utf8') }];
+      if (fin) return [opcode === 0x2 ? { type: 'message', data: payload.toString('utf8'), binary: true } : { type: 'message', data: payload.toString('utf8') }];
       this.inFragment = true;
+      this.fragmentBinary = opcode === 0x2;
       this.fragments = [payload];
       this.fragmentBytes = payload.length;
       if (this.fragmentBytes > this.maxMessageBytes) return this.fail(1009, 'message too large');
@@ -149,7 +159,9 @@ export class WsFrameDecoder {
     this.inFragment = false;
     this.fragments = [];
     this.fragmentBytes = 0;
-    return { type: 'message', data: full.toString('utf8') };
+    const binary = this.fragmentBinary;
+    this.fragmentBinary = false;
+    return binary ? { type: 'message', data: full.toString('utf8'), binary: true } : { type: 'message', data: full.toString('utf8') };
   }
 
   private fail(code: number, reason: string): WsEvent[] {
@@ -207,8 +219,8 @@ export interface PtyWsUpgrade {
 }
 
 /**
- * Cria o handler de upgrade do WebSocket de entrada do terminal. Cada mensagem recebida vira um `ptys.input(id, msg)`
- * (um proc.write por mensagem, na ordem). Mantém o POST /input como antes — este canal é só um atalho de baixa
+ * Cria o handler de upgrade do WebSocket de entrada do terminal. Cada mensagem de TEXTO vira um `ptys.input(id, msg)`
+ * (um proc.write por mensagem, na ordem); cada mensagem BINÁRIA é controle do espaço segurado (`ptys.hold`). Mantém o POST /input como antes — este canal é só um atalho de baixa
  * latência; se ele não abrir ou cair, o cliente volta ao POST.
  */
 export function createPtyWsUpgrade(ptys: PtyManager): PtyWsUpgrade {
@@ -266,9 +278,21 @@ function handle(ptys: PtyManager, req: IncomingMessage, socket: Socket, head: Bu
 
   const decoder = new WsFrameDecoder();
   let closed = false;
+  /** Esta conexão pediu espaço segurado e ainda não soltou: ao cair, solta (nada de espaço "preso"). */
+  let holding = false;
+  const releaseHold = (): void => {
+    if (!holding) return;
+    holding = false;
+    try {
+      ptys.hold(id, 'end');
+    } catch {
+      // pty já saiu: o próprio manager parou a repetição
+    }
+  };
   const closeWith = (code: number, reason = ''): void => {
     if (closed) return;
     closed = true;
+    releaseHold();
     sockets.delete(socket);
     try {
       socket.write(encodeClose(code, reason));
@@ -281,7 +305,19 @@ function handle(ptys: PtyManager, req: IncomingMessage, socket: Socket, head: Bu
   const onData = (chunk: Buffer): void => {
     if (closed) return;
     for (const ev of decoder.push(chunk)) {
-      if (ev.type === 'message') {
+      if (ev.type === 'message' && ev.binary) {
+        // Controle (nunca vira tecla). Desconhecido: ignora, para um cliente mais novo não derrubar um servidor velho.
+        const kind = ev.data.startsWith(HOLD_CONTROL) ? parseHoldKind(ev.data.slice(HOLD_CONTROL.length)) : undefined;
+        if (!kind) continue;
+        try {
+          ptys.hold(id, kind);
+          if (kind === 'start') holding = true;
+          else if (kind === 'end') holding = false;
+        } catch (err) {
+          if (err instanceof PtyError && (err.status === 404 || err.status === 409)) return closeWith(1000, 'pty gone');
+          log.warnOnce(`pty-ws:hold:${errMsg(err)}`, tr('Espaço segurado recusado: {0}', [errMsg(err)]));
+        }
+      } else if (ev.type === 'message') {
         try {
           ptys.input(id, ev.data);
         } catch (err) {
@@ -307,12 +343,21 @@ function handle(ptys: PtyManager, req: IncomingMessage, socket: Socket, head: Bu
   socket.on('data', onData);
   socket.on('error', () => {
     closed = true;
+    releaseHold();
     sockets.delete(socket);
     socket.destroy();
   });
   socket.on('close', () => {
     closed = true;
+    releaseHold();
     sockets.delete(socket);
+  });
+  // O http.Server deixa o socket meio aberto (allowHalfOpen): o FIN do navegador chega como 'end', sem 'close'.
+  socket.on('end', () => {
+    closed = true;
+    releaseHold();
+    sockets.delete(socket);
+    socket.end();
   });
   // Bytes que já vieram junto do handshake (raro, mas possível).
   if (head && head.length) onData(head);
