@@ -6,7 +6,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { postPty } from './ptyapi';
 import { PtyInput } from './ptyinput';
-import { SpaceHold } from './spacehold';
+import { SpaceHold, releaseHoldOnBlur, releaseHoldOnHidden } from './spacehold';
 import { formatPathForInsert, hasAttachment, resolveAttachment } from './attach';
 import { copyText } from './dom';
 import { tr } from '../../../shared/i18n';
@@ -30,9 +30,8 @@ export class PtyPane {
     send: (kind) => (this.id && !this.exited ? this.input.hold(kind) : false),
     onChange: (holding) => this.el.classList.toggle('is-holding', holding),
   });
-  private readonly onVisibility = (): void => {
-    if (document.visibilityState !== 'visible') this.spaceHold.end();
-  };
+  /** Desliga o "aba escondida solta o espaço" (ligado em attach, desligado em detach). */
+  private unbindHidden: (() => void) | null = null;
   private resizeTimer: ReturnType<typeof setTimeout> | null = null;
   private ro: ResizeObserver;
   /** Camada de aviso de arrastar/colar (solte para anexar; erro de recent://). */
@@ -57,7 +56,7 @@ export class PtyPane {
     this.term.loadAddon(this.fit);
     this.term.open(this.el);
     // Perdeu o foco com o espaço segurado: o keyup não vai chegar aqui, então solta já.
-    this.term.textarea?.addEventListener('blur', () => this.spaceHold.end());
+    releaseHoldOnBlur(this.spaceHold, this.term.textarea);
     this.term.onData((d) => this.send(d));
     // Copiar: o xterm não copia sozinho (Ctrl+C vira ^C e o menu do botão direito não enxerga a seleção).
     // Ctrl+Shift+C (ou Cmd+C) copia a seleção; Ctrl+C copia se houver seleção, senão segue como ^C;
@@ -241,7 +240,8 @@ export class PtyPane {
     this.exited = false;
     this.term.reset();
     this.input.attach(id);
-    document.addEventListener('visibilitychange', this.onVisibility);
+    this.unbindHidden?.();
+    this.unbindHidden = releaseHoldOnHidden(this.spaceHold, document);
     const es = new EventSource(`/api/pty/${encodeURIComponent(id)}/stream`);
     this.es = es;
     es.addEventListener('reset', (e) => {
@@ -269,7 +269,8 @@ export class PtyPane {
   detach(): void {
     // Antes de fechar o canal: o hold-end ainda vai pelo WebSocket (o servidor também solta quando ele fecha).
     this.spaceHold.end();
-    document.removeEventListener('visibilitychange', this.onVisibility);
+    this.unbindHidden?.();
+    this.unbindHidden = null;
     this.es?.close();
     this.es = null;
     this.id = null;

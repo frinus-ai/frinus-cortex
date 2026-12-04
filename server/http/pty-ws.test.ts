@@ -303,4 +303,23 @@ describe('createPtyWsUpgrade (integração)', () => {
     await new Promise((ok) => setTimeout(ok, 60));
     expect(env.manager.holding(env.ptyId)).toBe(false);
   });
+
+  it('duas abas na mesma sessão: uma não solta o espaço segurado da outra (nem ao cair)', async () => {
+    const a = await handshake(env.port, `/api/pty/${env.ptyId}/ws`, {});
+    const b = await handshake(env.port, `/api/pty/${env.ptyId}/ws`, {});
+    a.socket.write(clientFrame(0x2, Buffer.from('hold:start')));
+    await new Promise((ok) => setTimeout(ok, 60));
+    b.socket.write(clientFrame(0x2, Buffer.from('hold:end')));
+    await new Promise((ok) => setTimeout(ok, 60));
+    expect(env.manager.holding(env.ptyId)).toBe(true);
+    b.socket.destroy(); // a outra aba fechou
+    await new Promise((ok) => setTimeout(ok, 60));
+    expect(env.manager.holding(env.ptyId)).toBe(true);
+    a.socket.write(textFrame('\x1b[<35;3;3M')); // mouse pelo mesmo canal: não solta
+    await new Promise((ok) => setTimeout(ok, 60));
+    expect(env.manager.holding(env.ptyId)).toBe(true);
+    a.socket.destroy(); // o dono caiu: solta
+    await new Promise((ok) => setTimeout(ok, 60));
+    expect(env.manager.holding(env.ptyId)).toBe(false);
+  });
 });

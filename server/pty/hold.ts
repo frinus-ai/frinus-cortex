@@ -21,7 +21,13 @@
 //     navegador, então uma travada de T ms abre um buraco de T + 250 ms: a página pode travar até ~1,25 s sem cortar
 //     a gravação (antes: 200 ms). Com 1 s, uma travada de 800 ms já soltava (medido). Uma aba que morreu de vez deixa
 //     no máximo 1,5 s de espaço repetido (e o fim do WebSocket solta na hora).
-//   - MAX_MS = 120_000: teto absoluto de uma tecla segurada, mesmo com batimento.
+//   - MAX_MS = 120_000: teto absoluto de uma tecla segurada, mesmo com batimento (conta desde o hold-start, inclusive
+//     depois de um batimento religar a repetição que o watchdog tinha parado).
+//
+// Quem solta é o CLIENTE (hold-end no keyup, em outra tecla, blur...). O servidor NÃO para ao ver outra entrada no
+// pty: por esse canal passam também mouse e roda (o Claude Code liga o rastreio de mouse em tela cheia), aviso de
+// foco e respostas do terminal; parar ali cortava a gravação ao mexer o mouse. O cliente manda hold-end antes da
+// tecla seguinte, na ordem e pelo mesmo WebSocket.
 import { errMsg, log } from '../log';
 import { tr } from '../../shared/i18n';
 
@@ -38,7 +44,7 @@ export function parseHoldKind(v: unknown): HoldKind | undefined {
 }
 
 /** Por que a repetição parou (diagnóstico/testes). */
-export type HoldStopReason = 'end' | 'stale' | 'max' | 'input' | 'exit' | 'error';
+export type HoldStopReason = 'end' | 'stale' | 'max' | 'exit' | 'error';
 
 export interface SpaceRepeaterOptions {
   repeatMs?: number;
@@ -58,6 +64,8 @@ export class SpaceRepeater {
   private startedAt = 0;
   private lastAlive = 0;
   private running = false;
+  /** Por que parou da última vez: só um 'stale' (watchdog) pode ser religado por batimento. */
+  private lastStop: HoldStopReason | null = null;
   private readonly repeatMs: number;
   private readonly startDelayMs: number;
   private readonly staleMs: number;
@@ -88,9 +96,27 @@ export class SpaceRepeater {
   /** Começa a repetir (já repetindo = vale como batimento). */
   start(): void {
     if (this.running) return this.alive();
+    this.begin(this.now());
+  }
+
+  /**
+   * Batimento: renova o prazo. Se o watchdog tinha parado (página travada além de STALE_MS) e o cliente segue
+   * segurando, o batimento religa a repetição (idempotente, mesmo efeito de start), mantendo o início original para o
+   * teto. Depois de end/max/exit/error não religa: só um hold-start novo.
+   */
+  alive(): void {
+    if (this.running) {
+      this.lastAlive = this.now();
+      return;
+    }
+    if (this.lastStop === 'stale') this.begin(this.startedAt);
+  }
+
+  private begin(startedAt: number): void {
     this.running = true;
-    this.startedAt = this.now();
-    this.lastAlive = this.startedAt;
+    this.lastStop = null;
+    this.startedAt = startedAt;
+    this.lastAlive = this.now();
     if (this.startDelayMs > 0) {
       this.timer = setTimeout(() => {
         this.timer = null;
@@ -101,19 +127,19 @@ export class SpaceRepeater {
     }
   }
 
-  /** Batimento: renova o prazo. Sem repetição ativa, não faz nada (nunca religa sozinho depois do watchdog). */
-  alive(): void {
-    if (this.running) this.lastAlive = this.now();
-  }
-
   stop(reason: HoldStopReason): void {
     if (this.timer) {
       clearTimeout(this.timer);
       clearInterval(this.timer);
       this.timer = null;
     }
-    if (!this.running) return;
+    if (!this.running) {
+      // end explícito depois do watchdog: nada mais religa por batimento.
+      if (reason !== 'stale') this.lastStop = reason;
+      return;
+    }
     this.running = false;
+    this.lastStop = reason;
     this.o.onStop?.(reason);
   }
 

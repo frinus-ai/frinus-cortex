@@ -278,13 +278,17 @@ function handle(ptys: PtyManager, req: IncomingMessage, socket: Socket, head: Bu
 
   const decoder = new WsFrameDecoder();
   let closed = false;
-  /** Esta conexão pediu espaço segurado e ainda não soltou: ao cair, solta (nada de espaço "preso"). */
+  /**
+   * Esta conexão pediu espaço segurado e ainda não soltou: ao cair, solta (nada de espaço "preso"). O hold é desta
+   * conexão (`owner`): outra aba na mesma sessão não o solta, e a queda desta não solta o de outra.
+   */
+  const owner = {};
   let holding = false;
   const releaseHold = (): void => {
     if (!holding) return;
     holding = false;
     try {
-      ptys.hold(id, 'end');
+      ptys.hold(id, 'end', owner);
     } catch {
       // pty já saiu: o próprio manager parou a repetição
     }
@@ -310,8 +314,8 @@ function handle(ptys: PtyManager, req: IncomingMessage, socket: Socket, head: Bu
         const kind = ev.data.startsWith(HOLD_CONTROL) ? parseHoldKind(ev.data.slice(HOLD_CONTROL.length)) : undefined;
         if (!kind) continue;
         try {
-          ptys.hold(id, kind);
-          if (kind === 'start') holding = true;
+          ptys.hold(id, kind, owner);
+          if (kind === 'start' || kind === 'alive') holding = true;
           else if (kind === 'end') holding = false;
         } catch (err) {
           if (err instanceof PtyError && (err.status === 404 || err.status === 409)) return closeWith(1000, 'pty gone');

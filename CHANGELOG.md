@@ -19,6 +19,10 @@ do meio (0.**3**.0).
   servidor repete o espaço a cada 33 ms. Vale para qualquer conta, sem mexer no `settings.json`. A página pode
   travar até ~1,25 s sem cortar a gravação, e o servidor para sozinho se o aviso parar de chegar (1,5 s), aos 120 s,
   ou quando o terminal ou a conexão fecham. Enquanto o espaço está segurado, a cena desenha só 4 quadros/s.
+  Mexer o mouse ou a roda durante a gravação não a encerra; se a página travar além do limite, o próximo aviso
+  religa a repetição; se o "soltei" se perder (ex.: atalho de captura de tela), a repetição para em ~1 s; com duas
+  abas na mesma sessão, uma não solta a gravação da outra. Só entra em "segurando" com a repetição automática do
+  sistema ligada (sem ela, o espaço segue como digitação normal).
 
 > As versões abaixo com número `0.x` são do Frinus Córtex (distribuição ao cliente). As `1.x` acima são do
 > Habblaud, o motor de base, e ficam aqui como histórico do fork.

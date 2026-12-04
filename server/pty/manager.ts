@@ -163,6 +163,8 @@ interface Pty {
   pending: Map<ServerResponse, string[]>;
   /** Espaço segurado do /voice gerado aqui (pty/hold.ts); criado no primeiro hold-start. */
   hold?: SpaceRepeater;
+  /** Quem iniciou o hold atual (a conexão WebSocket): só ele renova ou solta. */
+  holdOwner?: object;
 }
 
 /** Sessão aberta noutro terminal, conferida: o PID e o que o sistema diz dele. */
@@ -361,26 +363,36 @@ export class PtyManager {
 
   input(id: string, data: unknown): void {
     if (typeof data !== 'string' || data.length > 64 * 1024) throw new PtyError(400, tr('entrada inválida'));
-    const pty = this.running(id);
-    // Outra tecla com o espaço segurado: o sistema também para de repetir o espaço quando outra tecla desce.
-    pty.hold?.stop('input');
-    pty.proc.write(data);
+    // Não mexe no espaço segurado: por aqui passam também mouse, roda, foco e respostas do terminal. Quem solta é o
+    // cliente (hold-end antes da tecla seguinte, na ordem, pelo mesmo canal; ver pty/hold.ts).
+    this.running(id).proc.write(data);
   }
 
   /**
    * Espaço segurado (/voice em modo hold): `start` passa a escrever ' ' no pty num ritmo fixo, `alive` é o batimento
-   * do cliente e `end` para. Para sozinho sem batimento, no teto de tempo, numa tecla qualquer e quando o pty sai.
+   * do cliente e `end` para. Para sozinho sem batimento, no teto de tempo e quando o pty sai.
+   *
+   * `owner` identifica quem pediu (a conexão WebSocket). O hold pertence a quem deu o último `start`: `alive`/`end` de
+   * outro dono são ignorados, para uma aba não soltar (nem renovar) o espaço segurado na outra. Sem `owner`, vale
+   * para qualquer dono (uso interno/testes).
    */
-  hold(id: string, kind: HoldKind): void {
+  hold(id: string, kind: HoldKind, owner?: object): void {
     const pty = this.running(id);
-    if (kind !== 'start' && !pty.hold) return;
+    if (kind !== 'start') {
+      if (!pty.hold) return;
+      if (owner && pty.holdOwner && owner !== pty.holdOwner) return;
+      pty.hold.handle(kind);
+      if (kind === 'end') pty.holdOwner = undefined;
+      return;
+    }
     const proc = pty.proc;
     pty.hold ??= new SpaceRepeater((d) => proc.write(d), {
       onStop: (reason) => {
         if (reason === 'stale' || reason === 'max') log.info(tr('Terminal {0}: espaço segurado encerrado pelo servidor ({1}).', [id, reason]));
       },
     });
-    pty.hold.handle(kind);
+    pty.holdOwner = owner;
+    pty.hold.handle('start');
   }
 
   /** Há espaço segurado sendo repetido agora neste pty (diagnóstico/testes). */
