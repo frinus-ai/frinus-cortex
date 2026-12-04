@@ -97,17 +97,54 @@ describe('SpaceRepeater', () => {
     r.handle('end');
   });
 
-  it('batimento depois do watchdog NÃO religa (só um hold:start novo)', () => {
-    const { r, at } = harness();
+  it('batimento depois do watchdog (página travou além de 1,5 s) RELIGA a repetição, como um start', () => {
+    const { r, at, stops } = harness();
     r.handle('start');
     vi.advanceTimersByTime(HOLD_STALE_MS + 100);
+    expect(stops).toEqual(['stale']);
+    const n = at.length;
+    r.handle('alive');
+    expect(r.active).toBe(true);
+    expect(at).toHaveLength(n + 1); // espaço na hora
+    vi.advanceTimersByTime(HOLD_REPEAT_MS * 3);
+    expect(at).toHaveLength(n + 4);
+    r.handle('alive'); // idempotente: segue um timer só
+    expect(vi.getTimerCount()).toBe(1);
+    r.handle('end');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('religar pelo batimento não zera o teto de 120 s', () => {
+    const { r, stops } = harness();
+    r.handle('start');
+    vi.advanceTimersByTime(HOLD_MAX_MS - 1_000);
+    expect(stops).toEqual(['stale']);
+    r.handle('alive');
+    for (let t = 0; t < 2_000; t += 250) {
+      vi.advanceTimersByTime(250);
+      r.handle('alive');
+    }
+    expect(stops).toEqual(['stale', 'max']);
+    expect(r.active).toBe(false);
+    r.handle('alive'); // depois do teto, só um start novo
+    expect(r.active).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('depois de end (inclusive end após o watchdog), batimento atrasado NÃO religa', () => {
+    const { r, at } = harness();
+    r.handle('start');
+    r.handle('end');
+    r.handle('alive');
+    expect(r.active).toBe(false);
+    r.handle('start');
+    vi.advanceTimersByTime(HOLD_STALE_MS + 100); // stale
+    r.handle('end');
     const n = at.length;
     r.handle('alive');
     vi.advanceTimersByTime(500);
     expect(at).toHaveLength(n);
-    r.handle('start');
-    expect(at).toHaveLength(n + 1);
-    r.handle('end');
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('teto absoluto: para aos 120 s mesmo com batimento', () => {

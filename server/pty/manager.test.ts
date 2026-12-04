@@ -420,18 +420,51 @@ describe('PtyManager: espaço segurado (/voice em modo hold)', () => {
     }
   });
 
-  it('para quando o pty sai, e quando outra tecla chega', () => {
+  it('outra entrada no pty (mouse, roda, foco, resposta do terminal) NÃO encerra o hold; o pty saindo encerra', () => {
     vi.useFakeTimers();
     try {
       const s = withProc();
       s.manager.hold(s.id, 'start');
-      s.manager.input(s.id, 'x');
-      expect(s.manager.holding(s.id)).toBe(false);
-      s.manager.hold(s.id, 'start');
+      s.manager.input(s.id, '\x1b[<35;10;5M'); // movimento de mouse (SGR)
+      s.manager.input(s.id, '\x1b[<64;10;5M'); // roda
+      s.manager.input(s.id, '\x1b[I'); // foco
+      s.manager.input(s.id, '\x1b[O');
+      s.manager.input(s.id, '\x1b[12;40R'); // resposta de posição do cursor
+      expect(s.manager.holding(s.id)).toBe(true);
+      vi.advanceTimersByTime(100);
+      expect(s.proc.written.filter((w) => w === ' ').length).toBeGreaterThanOrEqual(3);
       s.proc.kill(); // onExit
       expect(s.manager.holding(s.id)).toBe(false);
       expect(vi.getTimerCount()).toBe(0);
       expect(() => s.manager.hold(s.id, 'start')).toThrow(/encerrado/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('dono: só a conexão que deu o último start renova ou solta', () => {
+    vi.useFakeTimers();
+    try {
+      const s = withProc();
+      const a = {};
+      const b = {};
+      s.manager.hold(s.id, 'start', a);
+      s.manager.hold(s.id, 'end', b); // outra aba não solta
+      expect(s.manager.holding(s.id)).toBe(true);
+      s.manager.hold(s.id, 'start', b); // a outra aba assume
+      s.manager.hold(s.id, 'end', a); // e a primeira não solta mais
+      expect(s.manager.holding(s.id)).toBe(true);
+      vi.advanceTimersByTime(1_000);
+      s.manager.hold(s.id, 'alive', a); // batimento de quem não é dono não conta
+      vi.advanceTimersByTime(700);
+      expect(s.manager.holding(s.id)).toBe(false); // watchdog: b não bateu
+      s.manager.hold(s.id, 'alive', a); // nem religa
+      expect(s.manager.holding(s.id)).toBe(false);
+      s.manager.hold(s.id, 'alive', b); // o dono religa
+      expect(s.manager.holding(s.id)).toBe(true);
+      s.manager.hold(s.id, 'end', b);
+      expect(s.manager.holding(s.id)).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
     }
