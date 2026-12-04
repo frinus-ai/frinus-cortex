@@ -13,6 +13,23 @@ do meio (0.**3**.0).
 > As versões abaixo com número `0.x` são do Frinus Córtex (distribuição ao cliente). As `1.x` acima são do
 > Habblaud, o motor de base, e ficam aqui como histórico do fork.
 
+## [0.2.14] - 2026-12-04
+
+### Adicionado
+
+- **Cartão "Última resposta" no painel do agente.** No lugar do bloco "Agora", o painel mostra a última resposta
+  completa do agente em markdown, com o pedido que a originou, hora, copiar e expandir. O status do que o agente
+  faz agora fica na base do cartão. Sem acesso ao terminal (remoto, timelapse), volta ao "Agora" de antes.
+- **Tabelas markdown** nas respostas (cartão e janela do terminal), com alinhamento e rolagem horizontal.
+
+### Alterado
+
+- **Cena "Cérebro" sem sobreposição.** Sessões da mesma sala ficam com espaçamento garantido; cada sessão ganha um
+  leque próprio de subagentes voltado para fora; um passe de afastamento separa tudo o que ainda encostar; a deriva
+  ficou mínima. Subagentes concluídos encolhem e saem; acima de 6 ativos aparece um selo "+N".
+- **Contribuição** vira uma linha de chips recolhida e some quando tudo é zero.
+- **Cena mais leve para a GPU:** desenho limitado a 30 quadros/s (60 durante gestos) e pausado com a aba oculta.
+
 ## [0.2.13] - 2026-12-04
 
 ### Corrigido
