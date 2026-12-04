@@ -16,7 +16,7 @@ import type { HeadInfo } from '../render/renderer';
 import type { Sim } from '../sim/sim';
 import type { Character } from '../sim/character';
 import type { WorldOptions } from '../api';
-import { orbit } from './layout';
+import { fanSlots, gridOffsets, relaxCircles, type Body, type FanOpts, type Pt } from './layout';
 import { FRINUS_LOGO_WHITE_DATA_URL } from './logo';
 import { reducedMotion } from '../render/github-fx';
 
@@ -34,8 +34,41 @@ const GREEN = '#8de0b0';
 const SOMA_R = 46;
 const NEURON_R = 22;
 /** Distância da órbita dos especialistas ao redor da sessão (cresce com o nº de irmãos). */
-const NEURON_ORBIT = 150;
-const NEURON_ORBIT_PER_SIB = 8;
+/** Folga mínima entre somas irmãs (borda a borda) e entre quaisquer corpos no passe final. */
+const SOMA_GAP = 28;
+const BODY_GAP = 14;
+/** Subagentes ativos mostrados por sessão; o excedente vira o selo "+N". */
+const MAX_SUBS = 6;
+const BADGE_R = 16;
+/** Deriva dos neurônios (px) — mínima, só para a cena "respirar". */
+const SWAY_X = 4;
+const SWAY_Y = 3;
+/** Leque dos subagentes: anéis crescentes apontando para fora da sessão. */
+const FAN: FanOpts = { r0: SOMA_R + NEURON_R + 40, ringStep: 60, half: 0.75, gap: 2 * NEURON_R + 18 };
+
+interface LocalBody {
+  key: string;
+  ch?: Character;
+  kind: 'soma' | 'neuron' | 'badge' | 'hidden';
+  x: number;
+  y: number;
+  r: number;
+  extra?: number;
+  anchor?: string;
+}
+
+interface RoomPlan {
+  room: { id: string; info: { name: string }; seed?: number; slot?: number };
+  home: Pt;
+  mains: Character[];
+  bodies: LocalBody[];
+  regionR: number;
+  rb: number;
+  color: string;
+  active: boolean;
+  idx: number;
+  pos?: Pt;
+}
 
 interface MemPulse {
   x0: number;
@@ -102,6 +135,14 @@ export class NeuralScene {
   private pulses: MemPulse[] = [];
   private memSeen = new Map<string, string>();
   private regions = new Map<string, Region>();
+  /** Posições suavizadas (lerp) por corpo; estado das salas; opacidade dos subagentes concluídos. */
+  private pos = new Map<string, Pt>();
+  private roomPos = new Map<string, { x: number; y: number; r: number }>();
+  private fade = new Map<string, number>();
+  private badges: { x: number; y: number; n: number; color: string }[] = [];
+  private lastNow = 0;
+  /** Opacidade do neurônio em desenho (concluído esmaece). */
+  private curFade = 1;
   private center = { x: 0, y: 0 };
   private hw = 760;
   private hh = 600;
@@ -134,9 +175,12 @@ export class NeuralScene {
     // nunca termina, porque place() reescreve ch.x/ch.y a cada frame. Quem está saindo some na hora
     // (o sim.update seguinte remove e libera os spots); senão a sessão fechada no terminal vira fantasma.
     for (const ch of sim.chars.values()) if (ch.leaving) ch.gone = true;
-    this.regions.clear();
+    this.badges = [];
     const still = reducedMotion();
-    const spin = still ? 0 : now / 11000;
+    const dtMs = this.lastNow ? Math.max(0, now - this.lastNow) : 1e6;
+    this.lastNow = now;
+    // suavização exponencial (~160 ms): quem entra/sai não faz os outros "pularem"; aba parada = snap
+    const k = dtMs > 1500 ? 1 : 1 - Math.exp(-dtMs / 160);
     const rooms = [...sim.rooms.values()].filter((r) => r.present).sort((a, b) => a.slot - b.slot);
     const n = Math.max(1, rooms.length);
 
@@ -147,46 +191,163 @@ export class NeuralScene {
 
     const ringRx = this.hw * 0.5;
     const ringRy = this.hh * 0.52;
-    const regionR = Math.max(72, Math.min(240, Math.min(this.hw, this.hh) * (n <= 2 ? 0.4 : n <= 4 ? 0.33 : n <= 6 ? 0.27 : 0.22)));
+    const baseR = Math.max(72, Math.min(240, Math.min(this.hw, this.hh) * (n <= 2 ? 0.4 : n <= 4 ? 0.33 : n <= 6 ? 0.27 : 0.22)));
 
-    rooms.forEach((room, i) => {
+    const all = [...sim.chars.values()].filter((ch) => !ch.gone);
+    const byAge = (a: Character, b: Character): number => a.info.startedAt - b.info.startedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+    // 1) plano local de cada sala (coordenadas relativas ao centro da sala)
+    const plans: RoomPlan[] = rooms.map((room, i) => {
       const ang = -Math.PI / 2 + (i / n) * Math.PI * 2 + (n % 2 === 0 ? Math.PI / n : 0);
-      const ax = n === 1 ? this.center.x : this.center.x + Math.cos(ang) * ringRx;
-      const ay = n === 1 ? this.center.y - this.hh * 0.42 : this.center.y + Math.sin(ang) * ringRy;
-      const mains = [...sim.chars.values()].filter((ch) => ch.roomId === room.id && ch.info.kind === 'main' && !ch.gone);
-      const color = this.accountColor(sim, mains[0]) ?? PURPLE;
-      const active = mains.some((ch) => phaseOf(ch) === 'work');
-      this.regions.set(room.id, { x: ax, y: ay, r: regionR, color, name: room.info.name, seed: (room.seed ?? room.slot ?? i) >>> 0, active });
-      const somaOrbit = Math.min(regionR * 0.5, 76);
-      mains.forEach((ch, j) => {
-        const p = orbit(ax, ay, j, mains.length, somaOrbit, spin * 0.5);
-        this.place(ch, p.x, p.y);
-      });
+      const home = n === 1 ? { x: this.center.x, y: this.center.y - this.hh * 0.42 } : { x: this.center.x + Math.cos(ang) * ringRx, y: this.center.y + Math.sin(ang) * ringRy };
+      const mains = all.filter((ch) => ch.roomId === room.id && ch.info.kind === 'main').sort(byAge);
+      const offs = gridOffsets(mains.length, 2 * SOMA_R + SOMA_GAP);
+      const roomDir = this.roomDirection(home, n);
+      const bodies: LocalBody[] = [];
+      mains.forEach((ch, j) => bodies.push({ key: ch.id, ch, kind: 'soma', x: offs[j].x, y: offs[j].y, r: SOMA_R }));
+      const reach = offs.reduce((m, o) => Math.max(m, Math.hypot(o.x, o.y)), 0);
+      const regionR = Math.max(baseR, reach + SOMA_R + 26);
+      // subagentes ativos, agrupados na sessão-pai (órfãos vão para a 1ª sessão da sala)
+      const subsOf = new Map<string, Character[]>();
+      for (const ch of all) {
+        if (ch.info.kind !== 'sub' || ch.info.status === 'done') continue;
+        const pid = ch.info.parentId && mains.some((m) => m.id === ch.info.parentId) ? ch.info.parentId : ch.roomId === room.id ? (mains[0]?.id ?? '') : null;
+        if (pid === null) continue;
+        (subsOf.get(pid) ?? subsOf.set(pid, []).get(pid)!).push(ch);
+      }
+      const anchors = mains.length ? mains.map((m, j) => ({ id: m.id, off: offs[j] })) : [{ id: '', off: { x: 0, y: 0 } }];
+      for (const an of anchors) {
+        const subs = (subsOf.get(an.id) ?? []).sort(byAge);
+        if (!subs.length) continue;
+        const shown = subs.slice(0, MAX_SUBS);
+        const extra = subs.length - shown.length;
+        const len = Math.hypot(an.off.x, an.off.y);
+        const vx = roomDir.x * (len > 1 ? 0.15 : 1) + (len > 1 ? (an.off.x / len) * 0.85 : 0);
+        const vy = roomDir.y * (len > 1 ? 0.15 : 1) + (len > 1 ? (an.off.y / len) * 0.85 : 0);
+        const slots = fanSlots(shown.length + (extra > 0 ? 1 : 0), Math.atan2(vy, vx), mains.length > 1 ? { ...FAN, half: 0.6 } : FAN);
+        shown.forEach((ch, j) => bodies.push({ key: ch.id, ch, kind: 'neuron', x: an.off.x + slots[j].x, y: an.off.y + slots[j].y, r: NEURON_R }));
+        for (const ch of subs.slice(MAX_SUBS)) bodies.push({ key: ch.id, ch, kind: 'hidden', x: an.off.x, y: an.off.y, r: 0 });
+        if (extra > 0) {
+          const s = slots[shown.length];
+          bodies.push({ key: `badge:${an.id}`, kind: 'badge', x: an.off.x + s.x, y: an.off.y + s.y, r: BADGE_R, extra, anchor: an.id });
+        }
+      }
+      const rb = bodies.reduce((m, b) => Math.max(m, Math.hypot(b.x, b.y) + b.r), regionR);
+      return { room, home, mains, bodies, regionR, rb, color: this.accountColor(sim, mains[0]) ?? PURPLE, active: mains.some((ch) => phaseOf(ch) === 'work'), idx: i };
     });
 
-    // neurônios (subagentes) orbitam o pai
-    for (const ch of sim.chars.values()) {
-      if (ch.info.kind !== 'sub' || ch.gone) continue;
-      const parent = ch.info.parentId ? sim.chars.get(ch.info.parentId) : undefined;
-      const sibs = [...sim.chars.values()].filter((s) => s.info.kind === 'sub' && s.info.parentId === ch.info.parentId && !s.gone);
-      const i = Math.max(0, sibs.indexOf(ch));
-      const base = parent ?? { x: this.center.x, y: this.center.y };
-      const radius = parent ? NEURON_ORBIT + Math.max(0, sibs.length - 2) * NEURON_ORBIT_PER_SIB : 180;
-      const p = orbit(base.x, base.y, i, Math.max(2, sibs.length), radius, spin * 0.9 + 0.6);
-      const s = ((ch.id.length * 7 + i * 13) % 17) / 17;
-      const dx = still ? 0 : Math.sin(now / (1900 + s * 900) + i * 1.7) * 18;
-      const dy = still ? 0 : Math.cos(now / (2300 + s * 700) + i * 2.3) * 14;
-      this.place(ch, p.x + dx, p.y + dy);
-    }
+    // 2) separa as salas entre si (círculos que englobam sessões + leques) e do núcleo de memória
+    const rb: Body[] = plans.map((p) => ({ x: p.home.x, y: p.home.y, r: p.rb, w: 1 }));
+    relaxCircles([...rb, { x: this.center.x, y: this.center.y, r: 64, w: 0 }], 60, 24);
+    plans.forEach((p, i) => (p.pos = { x: rb[i].x, y: rb[i].y }));
 
+    // 3) corpos absolutos + passe final de separação (rede de segurança)
+    const abs: { b: LocalBody; body: Body; plan: RoomPlan }[] = [];
+    for (const p of plans) for (const b of p.bodies) if (b.kind !== 'hidden') abs.push({ b, plan: p, body: { x: p.pos!.x + b.x, y: p.pos!.y + b.y, r: b.r, w: b.kind === 'soma' ? 0.2 : 1 } });
+    relaxCircles(abs.map((a) => a.body), 24, BODY_GAP);
+
+    // 4) regiões (suavizadas) e posições (suavizadas) -> personagens
+    const seen = new Set<string>();
+    const pos = (key: string, tx: number, ty: number, from?: Pt): Pt => {
+      seen.add(key);
+      let p = this.pos.get(key);
+      if (!p) this.pos.set(key, (p = { x: from?.x ?? tx, y: from?.y ?? ty }));
+      p.x += (tx - p.x) * k;
+      p.y += (ty - p.y) * k;
+      return p;
+    };
+    this.regions.clear();
+    for (const p of plans) {
+      let rs = this.roomPos.get(p.room.id);
+      if (!rs) this.roomPos.set(p.room.id, (rs = { x: p.pos!.x, y: p.pos!.y, r: p.regionR }));
+      rs.x += (p.pos!.x - rs.x) * k;
+      rs.y += (p.pos!.y - rs.y) * k;
+      rs.r += (p.regionR - rs.r) * k;
+      this.regions.set(p.room.id, { x: rs.x, y: rs.y, r: rs.r, color: p.color, name: p.room.info.name, seed: (p.room.seed ?? p.room.slot ?? p.idx) >>> 0, active: p.active });
+    }
+    for (const id of [...this.roomPos.keys()]) if (!this.regions.has(id)) this.roomPos.delete(id);
+
+    const parentPos = new Map<string, Pt>();
+    for (const a of abs) {
+      if (a.b.kind !== 'soma') continue;
+      const p = pos(a.b.key, a.body.x, a.body.y);
+      parentPos.set(a.b.key, p);
+      this.place(a.b.ch!, p.x, p.y, true);
+    }
+    for (const a of abs) {
+      if (a.b.kind === 'soma') continue;
+      const anchorId = a.b.kind === 'badge' ? a.b.anchor! : (a.b.ch!.info.parentId ?? '');
+      const from = parentPos.get(anchorId) ?? parentPos.get([...parentPos.keys()][0] ?? '');
+      const p = pos(a.b.key, a.body.x, a.body.y, from);
+      if (a.b.kind === 'badge') {
+        this.badges.push({ x: p.x, y: p.y, n: a.b.extra!, color: a.plan.color });
+        continue;
+      }
+      const ch = a.b.ch!;
+      const s = ((ch.id.length * 7) % 17) / 17;
+      const dx = still ? 0 : Math.sin(now / (1900 + s * 900) + s * 9) * SWAY_X;
+      const dy = still ? 0 : Math.cos(now / (2300 + s * 700) + s * 5) * SWAY_Y;
+      this.place(ch, p.x + dx, p.y + dy, true);
+    }
+    // subagentes acima do limite do leque: escondidos (o selo +N os representa)
+    for (const p of plans) for (const b of p.bodies) if (b.kind === 'hidden') this.place(b.ch!, 0, 0, false);
+
+    // subagentes concluídos: encolhem/esmaecem no lugar e saem do leque
+    for (const ch of all) {
+      if (ch.info.kind !== 'sub') continue;
+      const done = ch.info.status === 'done';
+      const f = this.fade.get(ch.id) ?? 1;
+      const nf = f + ((done ? 0 : 1) - f) * (still ? Math.max(k, 0.4) : k * 0.6);
+      this.fade.set(ch.id, nf);
+      if (!done) continue;
+      const parent = ch.info.parentId ? parentPos.get(ch.info.parentId) : undefined;
+      const p = this.pos.get(ch.id) ?? parent ?? { x: 0, y: 0 };
+      seen.add(ch.id);
+      this.pos.set(ch.id, p);
+      this.place(ch, p.x, p.y, nf > 0.04);
+    }
+    for (const key of [...this.pos.keys()]) if (!seen.has(key)) this.pos.delete(key);
+    for (const id of [...this.fade.keys()]) if (!sim.chars.has(id)) this.fade.delete(id);
+
+    // enquadramento: o campo-guia, ampliado se o conteúdo (leques/salas) passar dele
     const pad = 70;
-    this.bounds = { x: this.center.x - this.hw - pad, y: this.center.y - this.hh - pad, w: 2 * (this.hw + pad), h: 2 * (this.hh + pad) };
+    let x0 = this.center.x - this.hw;
+    let x1 = this.center.x + this.hw;
+    let y0 = this.center.y - this.hh;
+    let y1 = this.center.y + this.hh;
+    for (const a of abs) {
+      x0 = Math.min(x0, a.body.x - a.body.r);
+      x1 = Math.max(x1, a.body.x + a.body.r);
+      y0 = Math.min(y0, a.body.y - a.body.r);
+      y1 = Math.max(y1, a.body.y + a.body.r);
+    }
+    for (const reg of this.regions.values()) {
+      x0 = Math.min(x0, reg.x - reg.r);
+      x1 = Math.max(x1, reg.x + reg.r);
+      y0 = Math.min(y0, reg.y - reg.r * 1.2);
+      y1 = Math.max(y1, reg.y + reg.r);
+    }
+    this.bounds = { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
   }
 
-  private place(ch: Character, x: number, y: number): void {
+  /** Direção (unitária) para onde os leques de uma sala apontam: para fora do centro; nunca por cima do rótulo. */
+  private roomDirection(home: Pt, n: number): Pt {
+    if (n === 1) return { x: 0, y: 1 };
+    let dx = home.x - this.center.x;
+    let dy = home.y - this.center.y;
+    const d = Math.hypot(dx, dy) || 1;
+    dx /= d;
+    dy /= d;
+    if (dy < -0.55) dy = -0.55;
+    if (Math.abs(dx) < 0.35) dx = dx < 0 ? -0.35 : 0.35;
+    const m = Math.hypot(dx, dy);
+    return { x: dx / m, y: dy / m };
+  }
+
+  private place(ch: Character, x: number, y: number, show: boolean): void {
     ch.x = x;
     ch.y = y;
-    ch.visible = !ch.gone;
+    ch.visible = !ch.gone && show;
     ch.inside = false;
     ch.hiddenUntil = 0;
   }
@@ -240,12 +401,47 @@ export class NeuralScene {
     const drawn = new Set<string>();
     const people = [...sim.chars.values()].filter((ch) => ch.visible && !ch.gone).sort((a, b) => a.y - b.y);
     for (const ch of people) {
-      if (ch.info.kind === 'sub') this.drawNeuron(ctx, sim, ch, now, sel, still);
-      else this.drawSoma(ctx, sim, ch, now, sel, dark, still);
+      if (ch.info.kind === 'sub') {
+        const f = this.fade.get(ch.id) ?? 1;
+        if (f < 0.999) {
+          // concluído: encolhe e esmaece no próprio lugar
+          const sc = 0.45 + 0.55 * f;
+          ctx.save();
+          ctx.translate(ch.x, ch.y);
+          ctx.scale(sc, sc);
+          ctx.translate(-ch.x, -ch.y);
+          ctx.globalAlpha = f;
+          this.curFade = f;
+          this.drawNeuron(ctx, sim, ch, now, sel, still);
+          this.curFade = 1;
+          ctx.restore();
+        } else this.drawNeuron(ctx, sim, ch, now, sel, still);
+      } else this.drawSoma(ctx, sim, ch, now, sel, dark, still);
       this.markHead(ch, heads);
       drawn.add(ch.id);
     }
+    this.drawBadges(ctx, dark);
     for (const [id, h] of heads) if (!drawn.has(id)) h.visible = false;
+  }
+
+  /** Selo "+N": subagentes ativos além do limite do leque. */
+  private drawBadges(ctx: CanvasRenderingContext2D, dark: boolean): void {
+    for (const b of this.badges) {
+      ctx.save();
+      ctx.fillStyle = rgba(dark ? '#17132a' : '#ffffff', 0.92);
+      ctx.strokeStyle = rgba(b.color, 0.9);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, BADGE_R, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = dark ? LAVENDER : INK;
+      ctx.font = '700 13px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`+${b.n}`, b.x, b.y + 0.5);
+      ctx.restore();
+    }
   }
 
   // ---------------------------------------------------------------- tecido imersivo (fundo)
@@ -598,7 +794,9 @@ export class NeuralScene {
     for (const ch of sim.chars.values()) {
       if (ch.info.kind !== 'sub' || ch.gone) continue;
       const parent = ch.info.parentId ? sim.chars.get(ch.info.parentId) : undefined;
-      if (!parent || parent.gone) continue;
+      if (!parent || parent.gone || !ch.visible) continue;
+      const fd = this.fade.get(ch.id) ?? 1;
+      ctx.globalAlpha = fd;
       const color = sim.accounts.get(ch.info.account)?.color ?? PURPLE;
       const toward = Math.atan2(parent.y - ch.y, parent.x - ch.x);
       // sai da borda do neurônio e chega na borda da soma
@@ -642,6 +840,7 @@ export class NeuralScene {
         ctx.fill();
       }
     }
+    ctx.globalAlpha = 1;
     ctx.restore();
   }
 
@@ -704,7 +903,7 @@ export class NeuralScene {
     ctx.beginPath();
     ctx.arc(x, y, R, 0, Math.PI * 2);
     ctx.fill();
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = this.curFade;
 
     // aro fino na cor da conta
     ctx.strokeStyle = rgba(color, 0.9);
@@ -774,7 +973,7 @@ export class NeuralScene {
     // o axônio vai até a soma do Frinus; os dendritos se abrem para o lado oposto
     const away = parent ? Math.atan2(y - parent.y, x - parent.x) : -Math.PI / 2;
     const seed = (ch.id.charCodeAt(0) || 7) * 0.37 + ch.id.length;
-    const alpha = ph === 'offline' ? 0.45 : 1;
+    const alpha = (ph === 'offline' ? 0.45 : 1) * this.curFade;
 
     ctx.save();
     const glow = ctx.createRadialGradient(x, y, R * 0.3, x, y, R * 3.2);
