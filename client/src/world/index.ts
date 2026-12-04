@@ -55,14 +55,16 @@ export interface CreateWorldOptions {
  * navegador a ele: sem GPU (Chrome caindo para renderização por software, comum em Linux/Wayland e em máquinas
  * fracas), desenhar a cena a 60 quadros/s atrasava o eco das teclas e as repetições do espaço segurado do /voice
  * (o Claude Code achava que a tecla foi solta e não gravava). Maximizado (cobre a cena): 2 quadros/s; digitando
- * nele: ~15 quadros/s.
+ * nele: ~15 quadros/s; segurando o espaço (/voice em modo hold, ver ui/spacehold.ts): 4 quadros/s, porque o
+ * medidor de nível e a transcrição parcial do /voice já redesenham o terminal sem parar.
  */
 export function sceneFrameGapMs(doc: Pick<Document, 'querySelectorAll' | 'activeElement'>): number {
   // Pode haver várias janelas de terminal abertas: basta uma maximizada (ou com o foco) para valer.
   let gap = 0;
   for (const term of doc.querySelectorAll<HTMLElement>('.ui-term:not([hidden])')) {
     if (term.classList.contains('is-max')) return 500;
-    if (doc.activeElement && term.contains(doc.activeElement)) gap = 66;
+    if (term.querySelector('.is-holding')) gap = Math.max(gap, 250);
+    else if (doc.activeElement && term.contains(doc.activeElement)) gap = Math.max(gap, 66);
   }
   return gap;
 }

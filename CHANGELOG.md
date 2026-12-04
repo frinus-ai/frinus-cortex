@@ -10,6 +10,16 @@ do meio (0.**3**.0).
 
 ## [Não lançado]
 
+### Corrigido
+
+- **`/voice` segurando o espaço no terminal do Córtex.** O Claude Code não recebe "soltei a tecla" de um terminal:
+  ele deduz que o espaço continua segurado pelo ritmo das repetições e encerra a gravação depois de 200 ms sem
+  repetição. No Córtex as repetições vinham do navegador, junto com a cena e as outras janelas de terminal, e
+  atrasavam, então a gravação parava sozinha. Agora o navegador só avisa "segurou / ainda segurando / soltou" e o
+  servidor repete o espaço a cada 33 ms. Vale para qualquer conta, sem mexer no `settings.json`. A página pode
+  travar até ~1,25 s sem cortar a gravação, e o servidor para sozinho se o aviso parar de chegar (1,5 s), aos 120 s,
+  ou quando o terminal ou a conexão fecham. Enquanto o espaço está segurado, a cena desenha só 4 quadros/s.
+
 > As versões abaixo com número `0.x` são do Frinus Córtex (distribuição ao cliente). As `1.x` acima são do
 > Habblaud, o motor de base, e ficam aqui como histórico do fork.
 

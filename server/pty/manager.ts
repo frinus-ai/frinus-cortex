@@ -19,6 +19,7 @@ import { errMsg, log } from '../log';
 import { pidAlive } from '../sources/registry';
 import { readProcInfo, sameProcess, type ProcInfo, type RegisteredProc } from './procinfo';
 import { killWithConsoleReset } from './winkill';
+import { SpaceRepeater, type HoldKind } from './hold';
 import { tr } from '../../shared/i18n';
 import { isExecutableFile } from '../claude-bin';
 
@@ -160,6 +161,8 @@ interface Pty {
   clients: Set<ServerResponse>;
   /** Conectando: guardam a saída nova numa fila até a tela guardada ficar pronta. */
   pending: Map<ServerResponse, string[]>;
+  /** Espaço segurado do /voice gerado aqui (pty/hold.ts); criado no primeiro hold-start. */
+  hold?: SpaceRepeater;
 }
 
 /** Sessão aberta noutro terminal, conferida: o PID e o que o sistema diz dele. */
@@ -358,7 +361,31 @@ export class PtyManager {
 
   input(id: string, data: unknown): void {
     if (typeof data !== 'string' || data.length > 64 * 1024) throw new PtyError(400, tr('entrada inválida'));
-    this.running(id).proc.write(data);
+    const pty = this.running(id);
+    // Outra tecla com o espaço segurado: o sistema também para de repetir o espaço quando outra tecla desce.
+    pty.hold?.stop('input');
+    pty.proc.write(data);
+  }
+
+  /**
+   * Espaço segurado (/voice em modo hold): `start` passa a escrever ' ' no pty num ritmo fixo, `alive` é o batimento
+   * do cliente e `end` para. Para sozinho sem batimento, no teto de tempo, numa tecla qualquer e quando o pty sai.
+   */
+  hold(id: string, kind: HoldKind): void {
+    const pty = this.running(id);
+    if (kind !== 'start' && !pty.hold) return;
+    const proc = pty.proc;
+    pty.hold ??= new SpaceRepeater((d) => proc.write(d), {
+      onStop: (reason) => {
+        if (reason === 'stale' || reason === 'max') log.info(tr('Terminal {0}: espaço segurado encerrado pelo servidor ({1}).', [id, reason]));
+      },
+    });
+    pty.hold.handle(kind);
+  }
+
+  /** Há espaço segurado sendo repetido agora neste pty (diagnóstico/testes). */
+  holding(id: string): boolean {
+    return !!this.ptys.get(id)?.hold?.active;
   }
 
   resize(id: string, cols: unknown, rows: unknown): void {
@@ -383,6 +410,7 @@ export class PtyManager {
     for (const t of this.ptys.values()) {
       for (const c of t.clients) c.end();
       for (const c of t.pending.keys()) c.end();
+      t.hold?.stop('exit');
       t.screen.dispose();
       if (t.info.exitedAt === undefined) {
         try {
@@ -447,6 +475,7 @@ export class PtyManager {
       this.broadcast(pty, 'data', data);
     });
     proc.onExit(({ exitCode }) => {
+      pty.hold?.stop('exit');
       pty.info.exitedAt = this.now();
       pty.info.exitCode = exitCode;
       this.broadcast(pty, 'exit', { code: exitCode });
@@ -538,6 +567,7 @@ export class PtyManager {
     if (!t) return;
     for (const c of t.clients) c.end();
     for (const c of t.pending.keys()) c.end();
+    t.hold?.stop('exit');
     t.screen.dispose();
     this.ptys.delete(id);
   }
