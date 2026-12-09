@@ -14,10 +14,18 @@ export function createAccountChip(size: 'sm' | 'md' | 'lg' = 'sm'): HTMLElement 
   return h('span', { class: `ui-acc-chip ui-acc-chip--${size}` });
 }
 
+/** Siglas de 2 ou 3 letras (perfil Frinus: RDX, SC, FAN) encolhem a fonte para caber no chip (`data-len`). */
+export function chipLen(short: string): string | null {
+  const n = [...short].length;
+  return n > 1 ? String(Math.min(n, 3)) : null;
+}
+
 /** `provider` = dica para quando a conta não está no snapshot (ex.: a sessão do histórico diz de que ferramenta é). */
 export function updateAccountChip(chip: HTMLElement, account: AccountInfo | undefined, fallbackId = '', provider?: Provider): void {
   const p = accountProvider(account, fallbackId, provider);
-  setText(chip, account?.short ?? fallbackShort(fallbackId, p));
+  const short = account?.short ?? fallbackShort(fallbackId, p);
+  setText(chip, short);
+  setAttr(chip, 'data-len', chipLen(short));
   setStyleVar(chip, '--acc', account?.color ?? '#8b98b3');
   setAttr(chip, 'data-provider', p === 'codex' ? 'codex' : null);
   const label = accountChipLabel(account, fallbackId, p);

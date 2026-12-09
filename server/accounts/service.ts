@@ -64,7 +64,7 @@ export class AccountsService {
   constructor(private readonly opts: AccountsServiceOptions) {
     this.now = opts.now ?? Date.now;
     this.statusline = opts.usageDir ? new StatuslineUsageReader(opts.usageDir) : null;
-    this.refresh();
+    this.refresh(false);
     this.refreshStatusline();
   }
 
@@ -73,19 +73,26 @@ export class AccountsService {
    * Sem `discoverDirs` configurado, equivale a um refresh.
    */
   rediscover(): void {
-    if (this.opts.discoverDirs) {
-      try {
-        this.opts.dirs = this.opts.discoverDirs();
-      } catch {
-        // mantém a lista atual se a descoberta falhar
-      }
-    }
     this.refresh();
     this.refreshStatusline();
   }
 
-  /** Relê metadados e o cache de uso (barato: dois ou três JSONs pequenos). */
-  refresh(): void {
+  /** Relê a lista de config dirs (readdir do $HOME): conta nova entra e pasta apagada sai. Mantém a lista se falhar. */
+  private rescanDirs(): void {
+    if (!this.opts.discoverDirs) return;
+    try {
+      this.opts.dirs = this.opts.discoverDirs();
+    } catch {
+      // mantém a lista atual se a descoberta falhar
+    }
+  }
+
+  /**
+   * Relê as pastas (contas novas e apagadas), os metadados e o cache de uso (barato: um readdir do $HOME e dois ou
+   * três JSONs pequenos). `rescan=false` só no construtor, que acabou de receber a lista.
+   */
+  refresh(rescan = true): void {
+    if (rescan) this.rescanDirs();
     let detected: DetectedAccount[];
     try {
       detected = detectAccounts(this.opts.dirs, { home: this.opts.home, env: this.opts.env });
@@ -96,6 +103,7 @@ export class AccountsService {
     const next = this.opts.dirs.map((dir, i): AccountEntry => ({ id: detected[i].id, provider: 'claude', dir, detected: detected[i] }));
     let changed = JSON.stringify(next.map((e) => ({ ...e.detected, cachedUsage: undefined }))) !==
       JSON.stringify(this.list_.map((e) => ({ ...e.detected, cachedUsage: undefined })));
+    for (const e of this.list_) if (!next.some((n) => n.id === e.id)) changed = this.usage.forget(e.id) || changed;
     this.list_ = next;
     for (const e of next) {
       const cache = usageFromCache(e.detected.cachedUsage);

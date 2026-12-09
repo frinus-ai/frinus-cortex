@@ -14,7 +14,6 @@ import { readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import {
-  ACCOUNT_COLORS,
   accountIds,
   expandHome,
   isCodexHome,
@@ -24,6 +23,7 @@ import {
   type AccountOverride,
   type DetectedAccount,
 } from '../../accounts/detect';
+import { assignAccountColors } from '../../accounts/identity';
 
 function splitList(v: string | undefined): string[] {
   return (v ?? '')
@@ -123,14 +123,16 @@ export function detectCodexAccounts(dirs: string[], opts: CodexDetectOptions = {
   });
   for (const p of partial) if (p.short) usedShorts.add(p.short.toUpperCase());
 
-  return partial.map((p) => {
+  // Cor pelo hash do id (estável), sem repetir as das contas do Claude Code (taken.colors) nem as explícitas.
+  const colors = assignAccountColors(
+    partial.map((p) => ({ key: p.id, fixed: str(p.ov?.color) })),
+    usedColors,
+  );
+
+  return partial.map((p, i) => {
     const short = p.short ?? letterCandidates(p.dir).find((l) => !usedShorts.has(l)) ?? '?';
     usedShorts.add(short.toUpperCase());
-    let color = str(p.ov?.color);
-    if (!color) {
-      color = ACCOUNT_COLORS.find((c) => !usedColors.has(c)) ?? ACCOUNT_COLORS[usedColors.size % ACCOUNT_COLORS.length];
-      usedColors.add(color);
-    }
+    const color = colors[i];
     const acc: DetectedAccount = {
       id: p.id,
       provider: 'codex',
