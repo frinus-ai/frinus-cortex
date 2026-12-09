@@ -322,6 +322,38 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
+/* Sigla de 2 ou 3 letras (RDX, SC, FAN): a caixa não muda de tamanho (as colunas dos painéis são fixas), a fonte encolhe. */
+.ui-acc-chip[data-len] {
+  white-space: nowrap;
+  overflow: hidden;
+  letter-spacing: -0.4px;
+}
+
+.ui-acc-chip[data-len='2'] {
+  font-size: 9px;
+}
+
+.ui-acc-chip[data-len='3'] {
+  font-size: 6.8px;
+  letter-spacing: -0.6px;
+}
+
+.ui-acc-chip--md[data-len='2'] {
+  font-size: 11px;
+}
+
+.ui-acc-chip--md[data-len='3'] {
+  font-size: 9px;
+}
+
+.ui-acc-chip--lg[data-len='2'] {
+  font-size: 14px;
+}
+
+.ui-acc-chip--lg[data-len='3'] {
+  font-size: 11px;
+}
+
 .ui-acc-chip--md {
   width: 20px;
   height: 20px;

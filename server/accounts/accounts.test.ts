@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setQuiet } from '../log';
 import { tempDir } from '../test/fixtures';
 import { accountIds, codexDirsRefused, discoverClaudeDirs, detectAccounts, hasFrinusMcp, isClaudeDir, isCodexHome, parseClaudeAliases, shortcutsByDir } from './detect';
+import { assignAccountColors } from './identity';
 import { AccountsService } from './service';
 import { rollover, STALE_AFTER_MS, usageFromCache, usageFromWindows, UsageStore } from './usage';
 
@@ -130,18 +131,20 @@ describe('detecção de contas', () => {
       }),
     );
     const accs = detectAccounts([join(home, '.claude'), join(home, '.claude-conta2'), join(home, '.claude-vazio')], { home, env: {} });
+    // Cor pelo hash do id (estável), não pela posição.
+    const [c0, c1, c2] = assignAccountColors([{ key: '.claude' }, { key: '.claude-conta2' }, { key: '.claude-vazio' }]);
     expect(accs).toEqual([
-      { id: '.claude', configDir: join(home, '.claude'), short: 'C', name: 'Conta C', color: '#f08a3c', email: 'a@empresa.com', organization: 'Empresa' },
+      { id: '.claude', configDir: join(home, '.claude'), short: 'C', name: 'Conta C', color: c0, email: 'a@empresa.com', organization: 'Empresa' },
       {
         id: '.claude-conta2',
         configDir: join(home, '.claude-conta2'),
         short: 'D',
         name: 'Conta D',
-        color: '#4aa8e8',
+        color: c1,
         email: 'b@pessoal.com',
         cachedUsage: { fetchedAtMs: 1000, utilization: { five_hour: { utilization: 10, resets_at: null } } },
       },
-      { id: '.claude-vazio', configDir: join(home, '.claude-vazio'), short: 'A', name: 'Conta A', color: '#5cc97b' },
+      { id: '.claude-vazio', configDir: join(home, '.claude-vazio'), short: 'A', name: 'Conta A', color: c2 },
     ]);
     expect(JSON.stringify(accs)).not.toContain('nao-pode-vazar');
   });

@@ -44,6 +44,7 @@ import {
 import { formatClock } from './format';
 import { ICONS } from './icons';
 import { accountProvider } from './provider';
+import { chipLen } from './widgets';
 import { tr } from '../../../shared/i18n';
 
 const REFRESH_MS = 30_000;
@@ -574,7 +575,7 @@ export class DayPanel implements UiComponent {
     const list = h('ol', { class: 'ui-day__waits' });
     for (const w of rows) {
       const acc = accounts.get(w.account);
-      const chip = h('span', { class: 'ui-acc-chip', text: acc?.short ?? '?', title: acc?.name ?? w.account });
+      const chip = h('span', { class: 'ui-acc-chip', text: acc?.short ?? '?', title: acc?.name ?? w.account, attrs: { 'data-len': chipLen(acc?.short ?? '?') ?? undefined } });
       setStyleVar(chip, '--acc', acc?.color ?? '#8b98b3');
       if (this.isCodexAccount(w.account)) chip.dataset.provider = 'codex';
       list.append(
@@ -618,7 +619,7 @@ export class DayPanel implements UiComponent {
     }
     const grid = h('div', { class: 'ui-day__accounts' });
     for (const a of cards) {
-      const chip = h('span', { class: 'ui-acc-chip ui-acc-chip--md', text: a.short, attrs: { 'aria-hidden': 'true', ...(a.codex ? { 'data-provider': 'codex' } : {}) } });
+      const chip = h('span', { class: 'ui-acc-chip ui-acc-chip--md', text: a.short, attrs: { 'aria-hidden': 'true', 'data-len': chipLen(a.short) ?? undefined, ...(a.codex ? { 'data-provider': 'codex' } : {}) } });
       setStyleVar(chip, '--acc', a.color);
       const meter = h(
         'span',

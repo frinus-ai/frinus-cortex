@@ -57,7 +57,10 @@ describe('contas do Codex', () => {
       // Sem alias: a inicial do sufixo (X) já é do Claude Code: a próxima livre.
       ['.codex-x', 'codex', 'Y', 'Codex Y', third],
     ]);
-    expect(accs.map((a) => a.color)).toEqual([ACCOUNT_COLORS[1], ACCOUNT_COLORS[2], ACCOUNT_COLORS[3]]);
+    // Cores estáveis (hash do id), todas da paleta, distintas entre si e fora das do Claude Code.
+    expect(new Set(accs.map((a) => a.color)).size).toBe(3);
+    for (const a of accs) expect(ACCOUNT_COLORS as readonly string[]).toContain(a.color);
+    expect(accs.map((a) => a.color)).not.toContain(ACCOUNT_COLORS[0]);
     // Uma conta só: "Codex".
     expect(detectCodexAccounts([main], { home: h.dir, env: {} })[0]).toMatchObject({ short: 'CX', name: 'Codex' });
     expect(detectCodexAccounts([third], { home: h.dir, env: {} })[0]).toMatchObject({ short: 'X', name: 'Codex' });

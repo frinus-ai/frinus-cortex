@@ -13,6 +13,14 @@ do meio (0.**3**.0).
 > As versões abaixo com número `0.x` são do Frinus Córtex (distribuição ao cliente). As `1.x` acima são do
 > Habblaud, o motor de base, e ficam aqui como histórico do fork.
 
+### Corrigido
+
+- **Cor e sigla das contas estáveis.** A paleta passou de 5 para 15 cores bem distintas, e a cor de cada conta vem de
+  um hash do id da pasta (não da posição na lista): conta nova ou removida não muda mais as cores das outras, e a 6ª
+  conta deixou de repetir a 1ª. No perfil Frinus a sigla do chip é derivada do alias (rdx → RDX, fantasy → FAN,
+  fantasy.bak-manual → FBM), com até 3 letras e sem colisão; sigla de override e alias de shell continuam valendo.
+- **Conta cuja pasta foi apagada some da lista.** O refresh de 60 s agora re-descobre as pastas das contas.
+
 ## [0.2.14] - 2026-12-04
 
 ### Adicionado

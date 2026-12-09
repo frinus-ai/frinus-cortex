@@ -12,6 +12,7 @@ import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import type { Provider } from '../../shared/types';
 import { tr } from '../../shared/i18n';
+import { ACCOUNT_COLORS, assignAccountColors, assignAliasShorts } from './identity';
 
 export interface DetectedAccount {
   id: string;
@@ -27,8 +28,8 @@ export interface DetectedAccount {
   cachedUsage?: unknown;
 }
 
-/** Paleta fixa e bem distinta, atribuída na ordem estável das contas. */
-export const ACCOUNT_COLORS = ['#f08a3c', '#4aa8e8', '#5cc97b', '#a77bf3', '#f06fa0'] as const;
+// Paleta de 15 cores e atribuição estável (hash do id): ver identity.ts.
+export { ACCOUNT_COLORS };
 
 const RC_FILES = ['.zshrc', '.bashrc', '.zprofile', '.bash_profile'];
 
@@ -439,8 +440,12 @@ export function detectAccounts(dirs: string[], opts: { home?: string; env?: Node
     return { dir, id, ov, cfg, short: str(ov?.short)?.slice(0, 3) ?? shortcuts.get(resolve(dir)) };
   });
 
-  // Contas sem atalho detectado recebem A, B, C... (sem colidir com os atalhos já usados).
-  const used = new Set(partial.map((p) => p.short).filter((s): s is string => !!s));
+  // Perfil Frinus: sigla derivada do alias da pasta (rdx→RDX, fantasy→FAN), estável e sem colisão. Override e alias
+  // de shell têm prioridade. Os demais casos caem em A, B, C... (sem colidir com as siglas já usadas).
+  const derived = frinus
+    ? assignAliasShorts(partial.map((p) => ({ key: p.id, alias: aliasFromId(p.id), fixed: p.short })))
+    : partial.map((p) => p.short);
+  const used = new Set(derived.filter((s): s is string => !!s).map((s) => s.toUpperCase()));
   let next = 0;
   const fallbackShort = () => {
     for (; next < 26; next++) {
@@ -459,8 +464,11 @@ export function detectAccounts(dirs: string[], opts: { home?: string; env?: Node
     return { ...p, email, organization };
   });
 
+  // Cor pelo hash do id (não pela posição): adicionar/remover uma conta não muda a das outras.
+  const colors = assignAccountColors(resolved.map((p) => ({ key: p.id, fixed: str(p.ov?.color) })));
+
   return resolved.map((p, i) => {
-    const short = p.short ?? fallbackShort();
+    const short = derived[i] ?? fallbackShort();
     // Perfil Frinus: o nome é SEMPRE o alias da pasta (o que o usuário deu ao criar a conta, ex.: ".claude-rdx"
     // -> "rdx"), nunca a organização do oauthAccount. Ordem: override explícito > alias da pasta > "Conta X".
     // A organização continua guardada em acc.organization (chip/e-mail), só não vira mais o nome.
@@ -470,7 +478,7 @@ export function detectAccounts(dirs: string[], opts: { home?: string; env?: Node
       configDir: str(p.ov?.configDir) ?? p.dir,
       short,
       name,
-      color: str(p.ov?.color) ?? ACCOUNT_COLORS[i % ACCOUNT_COLORS.length],
+      color: colors[i],
     };
     const plan = str(p.ov?.plan);
     const cachedUsage = p.ov?.cachedUsage ?? p.cfg.cachedUsage;
