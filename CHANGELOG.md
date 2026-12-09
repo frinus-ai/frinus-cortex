@@ -13,6 +13,8 @@ do meio (0.**3**.0).
 > As versões abaixo com número `0.x` são do Frinus Córtex (distribuição ao cliente). As `1.x` acima são do
 > Habblaud, o motor de base, e ficam aqui como histórico do fork.
 
+## [0.2.15] - 2026-12-09
+
 ### Corrigido
 
 - **Cor e sigla das contas estáveis.** A paleta passou de 5 para 15 cores bem distintas, e a cor de cada conta vem de
